@@ -257,8 +257,9 @@ class TokenScorer:
                 best, rule, via = c.slavic_fold_score, "slavic-fold", "~".join(hit)
         if (c.use_latin_slavic and not cyrillic and best < c.latin_slavic_score and len(a.text) >= 5 and len(b.text) >= 5
                 and a.src != "han" and b.src != "han"):
-            fold = latin_slavic_fold(a.text)
-            if fold == latin_slavic_fold(b.text) and a.text != b.text:
+            fold = next((x for x in dict.fromkeys(latin_slavic_fold(r.text) for r in a.readings)
+                         for r in b.readings if x == latin_slavic_fold(r.text)), None)
+            if fold and a.text != b.text:
                 best, rule, via = c.latin_slavic_score, "slavic-fold (Latin↔Latin)", fold
         for channel in {a.fold: 0, b.fold: 0}:
             if channel:

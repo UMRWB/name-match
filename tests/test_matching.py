@@ -4,22 +4,137 @@ from pathlib import Path
 
 import namematch
 from namematch import Config, NameMatcher
+from namematch.foreign import likely_spellings, model_score
 from namematch.metrics import double_metaphone, jaro_winkler
 from namematch.resources import samples
 
 DATA = Path(__file__).parent / "data"
 
 
-class OriginalScores(unittest.TestCase):
-    """800 pairs scored by the original JavaScript app."""
+class OriginalDecisions(unittest.TestCase):
+    """800 pairs scored by the original JavaScript app: decisions only change where that is intended."""
 
-    def test_same_scores(self):
+    CHANGED = {
+        ("एस.सी. मारक", "S.C. Marak"): "match",                              # initials were taken for a company form
+        ("ਕੈਖੁਸਰੋ ਦਾਦਾਭਾਈ ਸੇਠਨਾ", "K. D. Sethna"): "match",
+        ("ஏ. இலட்சுமணசுவாமி முதலியார்", "A. G. Mohan"): "review",
+        ("歐陽志明", "Wang Weiming"): "review",                               # the learned models are a little more lenient
+        ("オスカー・フェルツマン", "Vladimir Feltsman"): "review",
+        ("卡洛斯·卡尼塞罗·吉梅内斯·德·阿兹卡拉特", "Manuel Azcárate"): "review",
+    }
+
+    def test_same_decisions(self):
         matcher = NameMatcher()
-        for a, b, score, decision in json.loads((DATA / "original_scores.json").read_text(encoding="utf-8")):
+        for a, b, _, decision in json.loads((DATA / "original_scores.json").read_text(encoding="utf-8")):
             with self.subTest(a=a, b=b):
-                r = matcher.match(a, b)
-                self.assertAlmostEqual(r.score, score, places=7)
-                self.assertEqual(r.decision, decision)
+                self.assertEqual(matcher.match(a, b).decision, self.CHANGED.get((a, b), decision))
+
+
+class LearnedTransliteration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = NameMatcher()
+
+    def check(self, expected, pairs):
+        for a, b in pairs:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(self.m.match(a, b).decision == "match", expected)
+                self.assertAlmostEqual(self.m.score(a, b), self.m.score(b, a))
+
+    def test_foreign_names(self):
+        self.check(True, [
+            ("Simon Callow", "سايمون كالو"), ("Petey Greene", "بيتي جرين"), ("Winston Churchill", "וינסטון צ'רצ'יל"),
+            ("Shinichi Nakajima", "Синъити Накадзима"), ("Robert Plant", "로버트 플랜트"), ("Lu Xun", "루쉰"),
+            ("Sima Xiangru", "사마상여"), ("Mitsuo Setoyama", "瀨戶山三男"), ("Katsumi Matsumura", "松村胜美"),
+            ("Kim Ok-gyun", "金玉均"), ("Zaur Jafarov", "Zaur Cəfərov"), ("Otabek Kholmatov", "Otabek Xolmatov")])
+
+    def test_other_people(self):
+        self.check(False, [
+            ("Simon Callow", "بيتي جرين"), ("Winston Churchill", "סיימון קאלו"), ("Aliaksandr Martynovich", "Аляксандр Гурыновіч"),
+            ("Kim Kyung-jin", "강금실"), ("George Bush", "마이클 잭슨")])
+
+    def test_one_wrong_syllable_is_not_averaged_away(self):
+        right = model_score("cyrl", "гурыновіч", "hurynovich")
+        self.assertGreater(right, model_score("cyrl", "гурыновіч", "martynovich") + 1)
+
+    def test_likely_spellings(self):
+        self.assertIn("simon", likely_spellings("arab", "سيمون"))
+
+    def test_search_finds_unseen_native_spellings(self):
+        index = self.m.index(["Simon Callow", "Petey Greene", "Winston Churchill", "Minsk Wheel Tractor Plant JSC"])
+        for query, name in (("وينستون تشرشل", "Winston Churchill"), ("Минский завод колесных тягачей", "Minsk Wheel Tractor Plant JSC")):
+            self.assertEqual(index.search(query, top=1).hits[0].name, name)
+
+
+class NumbersAndEpithets(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = NameMatcher()
+
+    def test_numbers(self):
+        for text, expected in [
+                ("Louis XVI", (16, True)), ("Henry III, Margrave of Meissen", (3, True)), ("하랄 3세", (3, True)),
+                ("约翰四世·拉斯卡里斯", (4, True)), ("ハインリヒ3世", (3, True)), ("ولدمر الثاني", (2, True)),
+                ("ולדמר השני, מלך דנמרק", (2, True)), ("John Smith Jr.", (2, True)), ("Kumar V", (5, False)),
+                ("Malcolm X", (0, False)), ("Xi Jinping", (0, False)), ("JINPING XI", (0, False)), ("Vi Nguyen", (0, False))]:
+            with self.subTest(text):
+                n = self.m.parse(text).norm
+                self.assertEqual((n.number, n.number_certain), expected)
+
+    def test_scores(self):
+        for a, b, expected in [
+                ("Charles VIII of France", "샤를 8세", "match"), ("Charles VIII of France", "샤를 7세", "no_match"),
+                ("Louis XV", "Louis XVI", "no_match"), ("John Smith Jr.", "John Smith Sr.", "no_match"),
+                ("Mary Herbert, Countess of Pembroke", "メアリー・ハーバート", "match"), ("Hooker, Earl", "Earl Hooker", "match"),
+                ("Maria of Antioch", "Maria Lopez", "no_match")]:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(self.m.match(a, b).decision, expected)
+
+    def test_switch(self):
+        self.assertGreater(NameMatcher(use_epithets=False).score("Louis XV", "Louis XVI"), 0.6)
+
+
+class Conflicts(unittest.TestCase):
+    def test_conflicts(self):
+        m = NameMatcher()
+        for a, b in [("Ahmad bin Hasan al-Ubaidi", "Hasan bin Ahmad al-Ubaidi"), ("Aaron A. Wendt", "Josh A. Wendt"),
+                     ("Saif-al-Din Fulayyih Hassan Taha al-Mosuli", "Saif-al-Din Fulayyih Hassan Taha al-Rawi"),
+                     ("Kaiyo Maru No. 8", "Kaiyo Maru No. 9")]:
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(m.match(a, b).decision, "match")
+                self.assertGreater(m.configure(use_conflicts=False).score(a, b), m.configure(use_conflicts=True).score(a, b))
+        self.assertEqual(m.match("Ahmad bin Hasan al-Ubaidi", "Ahmed ibn Hassan al-Ubaidi").decision, "match")
+        self.assertNotEqual(m.match("Yard No. 9918779 Zvezda", "YARD NO. 455 IRAN MARINE").decision, "match")
+        self.assertEqual(m.match("I9or Sech1n", "Igor Sechin").decision, "match")
+
+
+class Organisations(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = NameMatcher()
+
+    def test_match(self):
+        for a, b in [("Минский Завод Колесных Тягачей", "Minsk Wheel Tractor Plant"), ("АО Московский машиностроительный завод Авангард", "JSC Moscow Machine-Building Plant Avangard"),
+                     ("PricewaterhouseCoopers LLP", "Pricewaterhouse Coopers LLP"), ("G.I.E. Femmes de Korhogo", "GIE Femmes de Korhogo"),
+                     ("Obshchestvo S Organichennoi Otvetstvennostyu Ryabinovaya", "ООО Рябиновая"),
+                     ("Акционерное общество концерн воздушно-космической обороны Алмаз-Антей", "АО Концерн ВКО Алмаз-Антей")]:
+            with self.subTest(a=a, b=b):
+                r = self.m.match(a, b)
+                self.assertTrue(r.organisation)
+                self.assertEqual(r.decision, "match")
+                self.assertAlmostEqual(r.score, self.m.score(b, a))
+
+    def test_words_without_a_latin_reading(self):
+        for name in ("瀸愅狄缕疟5腀旀塉梗 Limited", "ТОВ \u0317\u1088|", "Bank ፰", "AAT 𠃝𠀯𠀽"):
+            with self.subTest(name):
+                self.assertEqual(self.m.score(name, name), 1)
+        self.assertEqual(self.m.match("AB LLC", "Alpha \u0e4e Beta LLC").decision, "no_match")
+
+    def test_no_match(self):
+        for a, b in [("Bank of China (Hong Kong) Limited", "Bank of China (Singapore) Limited"), ("Global Trading Company LLC", "Baltic Trading Company LLC"),
+                     ("Golden Lotus Investment No. 3 Ltd", "Golden Lotus Investment No. 8 Ltd")]:
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(self.m.match(a, b).decision, "match")
 
 
 class Matching(unittest.TestCase):

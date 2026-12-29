@@ -7,24 +7,26 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
-from . import eastasian, foreign
+from . import eastasian, foreign, organisation
 from .config import ORDERS, Config
 from .metrics import jaro_winkler
 from .normalize import normalize
-from .organisation import looks_like_organisation, organisation_tokens, score_organisations, strip_legal_forms
 from .resources import core
 from .scripts import MAJOR, RAW_SCRIPT, primary_script, script_counts
 from .similarity import Component, TokenList, TokenScorer, compare_lists, is_muhammad
 from .tables import TURKIC_PATRONYMIC_WORDS
 from .tokens import Token, join_tokens
-from .transliterate import pinyin, simplify, slavic_fold, transliterate
+from .transliterate import is_pinyin, pinyin, simplify, slavic_fold, translit_word, transliterate
 
 MATCH, REVIEW, NO_MATCH = "match", "review", "no_match"
 
 _PATRONYMIC = re.compile(r"(ovich|evich|avich|ovitch|evitch|ovitsch|ewitsch|owitsch|ovych|evych|avych|ivich|ovuch|ovna|evna|"
                          r"avna|auna|euna|ouna|ichna|ivna)$")
 _FEMININE = re.compile(r"(ovna|evna|avna|auna|euna|ouna|ichna|ivna)$")
-_CALIBRATED = ("Devanagari", "Bengali", "Tamil", "Telugu", "Kannada", "Malayalam", "Gujarati", "Gurmukhi", "Hangul")
+_CALIBRATED = ("Devanagari", "Bengali", "Tamil", "Telugu", "Kannada", "Malayalam", "Gujarati", "Gurmukhi", "Hangul",
+               "Han", "Katakana")
+
+_FOREIGN_KIND = {"Hangul": "hang", "Han": "han", "Katakana": "kata"}
 
 
 # ------------------------------------------------------------------ parsed names
@@ -49,8 +51,19 @@ class Variant:
         self.trans = trans
         self.primary = primary or norm.primary
         self.tokens = trans.tokens if tokens is None else tokens
+        self.reduced = False             # titles and epithets were set aside
+        #: Chinese readings of Hangul would otherwise compete with ordinary Korean names
+        self.needs_pinyin = label == eastasian.CHINESE_IN_KOREAN or label.startswith("Hangul by sound ") and "(" not in label
+        self._pinyin = None
         self._hypotheses = {}
         self._without_muhammad = None
+
+    @property
+    def is_pinyin(self):
+        """All words are Pinyin, so the name can be Chinese."""
+        if self._pinyin is None:
+            self._pinyin = bool(self.tokens) and all(is_pinyin(t.text) for t in self.tokens)
+        return self._pinyin
 
     def without_muhammad(self):
         """The variant without a leading Muhammad (names of three or more tokens only)."""
@@ -74,7 +87,7 @@ class ParsedName:
 
     def __init__(self, raw, order, norm, variants, config):
         self.raw, self.order, self.norm, self.variants, self.config = raw, order, norm, variants, config
-        self.is_organisation = looks_like_organisation(norm.tokens)
+        self.is_organisation = organisation.looks_like_organisation(raw)
         self.has_muhammad = any(is_muhammad(t) for v in variants for t in v.tokens)
         self._organisation = None
         self.embedding = None
@@ -82,17 +95,16 @@ class ParsedName:
     def __repr__(self):
         return f"ParsedName({self.raw!r}, {len(self.variants)} variant(s))"
 
-    def organisation(self, cfg):
-        """(core words, removed legal forms, tokens) of the organisation reading."""
+    def as_organisation(self):
+        """The name read as an organisation (:class:`namematch.organisation.OrgName`)."""
         if self._organisation is None:
-            words, forms = strip_legal_forms(self.norm.tokens)
-            self._organisation = words, forms, organisation_tokens(words, cfg)
+            self._organisation = organisation.parse(self.raw, self.config)
         return self._organisation
 
     def to_dict(self):
         n = self.norm
         return {"raw": self.raw, "clean": n.clean, "script": n.primary, "scripts": n.counts, "titles": n.titles,
-                "aliases": n.aliases, "notes": n.notes, "organisation": self.is_organisation,
+                "aliases": n.aliases, "notes": n.notes, "organisation": bool(self.is_organisation),
                 "variants": [v.to_dict() for v in self.variants]}
 
 
@@ -300,7 +312,8 @@ class NameMatcher:
         return parsed
 
     def _normalize(self, text, order="auto"):
-        return normalize(text, order, self._config.drop_particles, self._config.repair_homoglyphs)
+        return normalize(text, order, self._config.drop_particles, self._config.repair_homoglyphs,
+                         self._config.use_epithets)
 
     def _parse(self, text, order):
         cfg = self._config
@@ -309,7 +322,7 @@ class NameMatcher:
         groups = []                             # "王伟 Wang Wei" -> one group per script
         for t in norm.tokens:
             script = primary_script(script_counts(t))
-            if groups and groups[-1][0] == script:
+            if groups and (groups[-1][0] == script or t.isdigit()):      # a number is not a script of its own
                 groups[-1][1].append(t)
             else:
                 groups.append((script, [t]))
@@ -319,14 +332,25 @@ class NameMatcher:
                 variants.append(Variant(f"script group {i} ({script})", sub, transliterate(sub, cfg)))
         else:
             variants.append(Variant("main", norm, transliterate(norm, cfg)))
-        for source in (eastasian, foreign):
-            for label, trans in source.extra_variants(norm, cfg):
-                variants.append(Variant(label, norm, trans))
+        self._add_readings(variants, norm)
+        if norm.reduced:
+            sub, extra = self._normalize(norm.reduced), []
+            if sub.tokens and sub.tokens != norm.tokens:
+                extra.append(Variant("without title or epithet", sub, transliterate(sub, cfg)))
+                self._add_readings(extra, sub)
+                for v in extra:
+                    v.reduced = True
+                variants += extra
         for alias in norm.aliases:
             sub = self._normalize(alias)
             if sub.tokens:
                 variants.append(Variant(f"alias “{alias}”", sub, transliterate(sub, cfg)))
         return ParsedName(norm.raw, order, norm, variants, cfg)
+
+    def _add_readings(self, variants, norm):
+        for source in (eastasian, foreign):
+            for label, trans in source.extra_variants(norm, self._config):
+                variants.append(Variant(label, norm, trans))
 
     def _hypotheses(self, variant, order):
         out = variant._hypotheses.get(order)
@@ -495,9 +519,13 @@ class NameMatcher:
         """
         pa, pb = self._parsed(a, order_a), self._parsed(b, order_b)
         mode = self._config.entity_type
-        if mode == "organisation" or (mode == "auto" and (pa.is_organisation or pb.is_organisation)):
+        evidence = pa.is_organisation + pb.is_organisation if mode == "auto" else 0
+        if mode == "organisation" or evidence >= 2:
             return self._match_organisations(pa, pb)
-        return self._match_persons(pa, pb)
+        person = self._match_persons(pa, pb)
+        if evidence == 1:                       # one ambiguous word such as "plant" or "bank"
+            return max(person, self._match_organisations(pa, pb), key=lambda r: r.score)
+        return person
 
     def score(self, a, b):
         """Only the score of :meth:`match`."""
@@ -528,15 +556,60 @@ class NameMatcher:
             va = va.without_muhammad() if drop_a else va
             for vb in pb.variants:
                 vb = vb.without_muhammad() if drop_b else vb
+                if (va.needs_pinyin and not vb.is_pinyin) or (vb.needs_pinyin and not va.is_pinyin):
+                    continue
+                if (va.reduced or vb.reduced) and not _comparable_reduced(va, vb):
+                    continue
                 r = self._compare_variants(va, vb, pa.order, pb.order)
+                if va.reduced or vb.reduced:
+                    same = pa.norm.number and pa.norm.number == pb.norm.number
+                    r.score *= c.epithet_same_number if same else c.epithet_credit
+                    r.notes.append("title, epithet or number set aside")
                 if best is None or r.score > best.score:
                     best = r
                     best.variant_a, best.variant_b = va, vb
             if best.score >= 1:
                 break
+        if c.use_conflicts and best.score > 0.8 and not best.exact and best.variant_a:
+            self._apply_conflicts(pa, pb, best)
         raw = min(1.0, max(0.0, best.score))
         score, calibration = self._calibrate(raw, best)
+        na, nb = pa.norm.number, pb.norm.number
+        if na and nb and na != nb and score > c.number_cap and (pa.norm.number_certain or pb.norm.number_certain):
+            score = c.number_cap
+            best.notes.append(f"different regnal or generational numbers ({na} vs {nb}) → capped at {c.number_cap:g}")
         return MatchResult(pa, pb, score, raw, self.decide(score), best, _fired_rules(best), calibration=calibration)
+
+    def _apply_conflicts(self, pa, pb, best):
+        """Evidence against a match that averaging over the words would hide."""
+        c, sim = self._config, self._sim
+        va, vb = best.variant_a, best.variant_b
+        ta, tb = va.tokens, vb.tokens
+        if va.primary == vb.primary and len(ta) >= 3 and len(tb) >= 3 and not _patronymics_present(ta, tb):
+            cells = sorted(((max(sim(x, y).score, sim(y, x, True).score), i, j) for i, x in enumerate(ta)
+                            for j, y in enumerate(tb)), reverse=True)
+            free_a, free_b = set(range(len(ta))), set(range(len(tb)))
+            for score, i, j in cells:
+                if score >= 0.7 and i in free_a and j in free_b:
+                    free_a.discard(i)
+                    free_b.discard(j)
+            joined_a, joined_b = "".join(t.text for t in ta), "".join(t.text for t in tb)
+            left_a = [ta[i].text for i in free_a if len(ta[i].text) > 2 and ta[i].text[:5] not in joined_b]
+            left_b = [tb[j].text for j in free_b if len(tb[j].text) > 2 and tb[j].text[:5] not in joined_a]
+            if left_a and left_b:
+                best.score *= c.conflict_factor
+                best.notes.append(f"each name has a word the other lacks (“{left_a[0]}” / “{left_b[0]}”) ×{c.conflict_factor:g}")
+        fa, fb = pa.norm.filiation, pb.norm.filiation
+        if fa and fb and best.score > c.filiation_cap:
+            (son_a, father_a), (son_b, father_b) = [[Token(translit_word(w) or w) for w in f] for f in (fa, fb)]
+            if (sim(son_a, father_b).score >= 0.85 and sim(father_a, son_b).score >= 0.85
+                    and max(sim(son_a, son_b).score, sim(father_a, father_b).score) < 0.7):
+                best.score = c.filiation_cap
+                best.notes.append(f"father and son exchanged ({' bin '.join(fa)} vs {' bin '.join(fb)}) → capped at {best.score:g}")
+        da, db = ({t for t in p.norm.tokens if t.isdigit()} for p in (pa, pb))
+        if da and db and da.isdisjoint(db) and best.score > c.number_cap:
+            best.score = c.number_cap
+            best.notes.append(f"different numbers → capped at {c.number_cap:g}")
 
     def _calibrate(self, score, best):
         """Move the script's own operating point onto the global threshold (monotone, so ranking is unchanged)."""
@@ -544,9 +617,10 @@ class NameMatcher:
         if not c.use_script_calibration or score >= 1:
             return score, None
         script = _calibration_script(best.variant_a.norm.raw, best.variant_b.norm.raw)
-        if script == "Hangul" and not any(t.src == "foreign" and t.kind != "han"
-                                          for v in (best.variant_a, best.variant_b) for t in v.tokens):
-            return score, None                  # native Korean names keep the global threshold
+        if script in ("Hangul", "Han", "Katakana") and not any(
+                t.src == "foreign" and t.kind == _FOREIGN_KIND[script] for v in (best.variant_a, best.variant_b)
+                for t in v.tokens):
+            return score, None                  # native Korean, Chinese and Japanese names keep the global threshold
         point = c.script_thresholds.get(script)
         if not point or abs(point - c.threshold) <= 0.005:
             return score, None
@@ -555,24 +629,36 @@ class NameMatcher:
         return min(1.0, max(0.0, score)), (script, point)
 
     def _match_organisations(self, pa, pb):
-        c = self._config
-        (wa, fa, ta), (wb, fb, tb) = pa.organisation(c), pb.organisation(c)
-        part, ab, ba, acronym = score_organisations(ta, tb, self._sim)
-        notes = [f"organisation mode: legal forms removed — A: {', '.join(fa) or 'none'}; B: {', '.join(fb) or 'none'}",
-                 "weighted symmetric token match (generic words like “company/group” weigh 0.25): "
-                 f"A→B {ab:.2f}, B→A {ba:.2f} → harmonic mean"]
+        x, y = pa.as_organisation(), pb.as_organisation()
+        part, notes, rules = organisation.compare(x, y, self._sim, self._config)
+        notes.insert(0, f"organisation mode: legal forms removed — A: {', '.join(x.forms) or 'none'}; "
+                        f"B: {', '.join(y.forms) or 'none'}")
         score = part.score
-        if acronym:
-            notes.append(f"acronym of the other name → {score:.2f}")
-        exact = bool(wa) and wa == wb
+        exact = bool(x.words) and x.words == y.words
+        if not exact and organisation.is_translated(x, y, part):
+            point, t = self._config.organisation_translated, self._config.threshold
+            score = t + (score - point) * (1 - t) / (1 - point) if score >= point else score * t / point
+            notes.append(f"names in two languages: operating point {point:g} moved to {t:g}")
         if exact:
-            score = 1.0
+            score = 1.0 if not x.classes or not y.classes or x.classes & y.classes else max(score, 0.95)
             notes.append("exact match after legal-form removal")
-        best = Alignment(score, None, part, "ORG", "ORG", f"organisation core “{' '.join(wa)}”",
-                         f"organisation core “{' '.join(wb)}”", exact=exact, notes=notes,
+        best = Alignment(score, None, part, "ORG", "ORG", f"organisation core “{' '.join(x.words)}”",
+                         f"organisation core “{' '.join(y.words)}”", exact=exact, notes=notes,
                          variant_a=pa.variants[0], variant_b=pb.variants[0])
-        return MatchResult(pa, pb, score, score, self.decide(score), best,
-                           _fired_rules(best) + (["acronym"] if acronym else []), organisation=True)
+        return MatchResult(pa, pb, score, part.score, self.decide(score), best, list(dict.fromkeys(_fired_rules(best) + rules)),
+                           organisation=True)
+
+
+def _patronymics_present(ta, tb):
+    return any(_patronymic(t) for t in ta) or any(_patronymic(t) for t in tb)
+
+
+def _comparable_reduced(va, vb):
+    """Two reduced names have both lost information, and a single word left is only compared with a single word."""
+    if va.reduced and vb.reduced:
+        return False
+    x, y = (va, vb) if va.reduced else (vb, va)
+    return len(x.tokens) > 1 or len(y.tokens) == 1
 
 
 def _fired_rules(best):

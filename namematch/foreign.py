@@ -13,7 +13,7 @@ import re
 from functools import lru_cache
 
 from .eastasian import kana_to_romaji, korean_fold
-from .resources import foreign_pack
+from .resources import core, foreign_pack
 from .scripts import all_script
 from .tokens import Alt, Token
 from .transliterate import NON_LATIN, LogEntry, Transliteration, pinyin, simplify
@@ -23,15 +23,16 @@ _HANGUL_WORD = re.compile("[\uac00-\ud7a3]+")
 _LATIN_INITIAL = re.compile(r"[a-z]")
 _SMALL_KANA = "ァィゥェォャュョヮ"
 _KATAKANA_UNIT = re.compile(f"[ッーン]|.[{_SMALL_KANA}]*")
-_MAX_LETTERS = 4            # longest letter chunk one unit can produce
-_EPS = 0.004
-_LABEL = {"han": "han", "kata": "katakana", "hang": "hangul"}
+MAX_LETTERS = 4            # longest letter chunk one unit can produce
+DEAD = -99.0
+_MAX_READINGS = 6
+_LABEL = {"han": "han", "kata": "katakana", "hang": "hangul", "arab": "arabic", "hebr": "hebrew", "cyrl": "cyrillic"}
 
 
 # ------------------------------------------------------------------ learned model
 
 @lru_cache(maxsize=50_000)
-def _units(kind, native):
+def units_of(kind, native):
     if kind == "han":
         return tuple(p for p in map(pinyin, native) if p)
     if kind == "kata":
@@ -39,64 +40,107 @@ def _units(kind, native):
     return tuple(native)
 
 
+#: script kind -> weights of (mean evidence, strongest evidence against, constant).  Logistic regressions of true against
+#: random and look-alike word pairs, so 0 means "as likely the same name as not".
+_EVIDENCE = {
+    "arab": (0.46, 0.48, 1.74), "hebr": (0.89, 0.21, 0.77), "cyrl": (0.69, 0.38, 0.0),
+    "kata": (1.26, 0.19, 0.49), "hang": (1.00, 0.10, 0.10), "han": (1.00, 0.07, 0.80),
+}
+
+
 @lru_cache(maxsize=200_000)
 def model_score(kind, native, latin):
-    """Average relative likelihood (0..1) of the best alignment between a native word and a Latin word."""
-    units = _units(kind, native)
-    text = NON_LATIN.sub("", latin.lower())
-    n, size = len(units), len(text)
-    silent = {"ッ", "ー"} if kind == "kata" else ()
-    if not n or not size or size > _MAX_LETTERS * n + (kind == "han") or size < sum(u not in silent for u in units):
-        return 0.0
+    """Log-odds that *latin* is a spelling of the *native* word.
+
+    Finds the best monotone alignment by log-likelihood ratio (letters explained by the native unit against letters by
+    chance), then combines the mean per unit or letter with the worst contiguous stretch: one clearly wrong syllable in
+    a long word must not be averaged away.
+    """
+    units = units_of(kind, native)
+    n, size = len(units), len(latin)
+    if not n or not size or size > MAX_LETTERS * n:
+        return DEAD
     pack = foreign_pack()
-    dead = -1e9
-    prev = [0.0] + [dead] * size
-    for unit in units:
-        model = pack.unit_model(kind, unit)
-        cur = [dead] * (size + 1)
-        shortest = 0 if unit in silent else 1
-        for j, base in enumerate(prev):
-            if base <= dead:
+    unseen = pack.unseen
+    rows = [[DEAD] * (size + 1) for _ in range(n + 1)]
+    back = [[None] * (size + 1) for _ in range(n + 1)]
+    rows[0][0] = 0.0
+    for i, unit in enumerate(units):
+        single = pack.unit_model(kind, unit) or {}
+        double = pack.unit_model(kind, unit + "+" + units[i + 1]) if i + 1 < n else None
+        after, back_after = rows[i + 1], back[i + 1]
+        rest = MAX_LETTERS * (n - i - 1)
+        for j, value in enumerate(rows[i]):
+            if value <= DEAD:
                 continue
-            for k in range(shortest, min(_MAX_LETTERS, size - j) + 1):
-                if model:
-                    probs, top = model
-                    ratio = (probs.get(text[j:j + k], 0.0) + _EPS) / (top + _EPS)
-                else:
-                    ratio = 0.05 if k else 0.3
-                value = base + math.log(ratio)
-                if value > cur[j + k]:
-                    cur[j + k] = value
-        prev = cur
-    return math.exp(prev[size] / n) if prev[size] > dead else 0.0
+            for end in range(max(j, size - rest), min(j + MAX_LETTERS, size) + 1):
+                chunk = latin[j:end]
+                gain = single.get(chunk)
+                if gain is None:
+                    gain = unseen(chunk)
+                if value + gain > after[end]:
+                    after[end] = value + gain
+                    back_after[end] = i, j, gain
+            if double:
+                for chunk, gain in double.items():
+                    end = j + len(chunk)
+                    if latin.startswith(chunk, j) and value + 2 * gain > rows[i + 2][end]:
+                        rows[i + 2][end] = value + 2 * gain
+                        back[i + 2][end] = i, j, 2 * gain
+    if rows[n][size] <= DEAD:
+        return DEAD
+    run = worst = 0.0
+    i, j = n, size
+    while i:
+        i, j, gain = back[i][j]
+        run = min(0.0, run) + gain
+        worst = min(worst, run)
+    mean, against, constant = _EVIDENCE[kind]
+    return mean * rows[n][size] / max(n, size) + against * worst + constant
+
+
+@lru_cache(maxsize=50_000)
+def likely_spellings(kind, native, count=4):
+    """The most probable Latin spellings of a native word under the learned model."""
+    pack, units = foreign_pack(), units_of(kind, native)
+    beams = [{} for _ in range(len(units) + 1)]
+    beams[0][""] = 0.0
+    for i, unit in enumerate(units):
+        best = sorted(beams[i].items(), key=lambda x: -x[1])[:count * 2]
+        for width, key in ((1, unit), (2, unit + "+" + units[i + 1] if i + 1 < len(units) else "")):
+            options = pack.unit_model(kind, key) if key else None
+            if not options:
+                continue
+            top = sorted(((gain - pack.surprise(t), t) for t, gain in options.items()), reverse=True)[:4]
+            for text, value in best:
+                for p, letters in top:
+                    new = beams[i + width].get(text + letters)
+                    if new is None or value + width * p > new:
+                        beams[i + width][text + letters] = value + width * p
+    return tuple(t for t, _ in sorted(beams[-1].items(), key=lambda x: -x[1])[:count])
 
 
 def similarity(a, b, cfg):
-    """(score, rule, detail) of the transliteration model for a pair with at least one foreign-name token, or None."""
+    """(score, rule, detail) of the transliteration model for a pair with at least one native-script token, or None."""
     results = [_one_way(x, y, cfg) for x, y in ((a, b), (b, a)) if x.fold == "foreign"]
     return max(filter(None, results), key=lambda r: r[0], default=None)
 
 
 def _one_way(native, other, cfg):
-    if native.kind == "han":
-        enabled, lo, hi = cfg.use_han_model, cfg.han_model_lo, cfg.han_model_hi
-        low, high = cfg.han_model_min, cfg.han_model_max
-    else:
-        enabled, lo, hi = cfg.use_loan_model, cfg.loan_model_lo, cfg.loan_model_hi
-        low, high = cfg.loan_model_min, cfg.loan_model_max
-    if not enabled:
+    if not (cfg.use_han_model if native.kind == "han" else cfg.use_loan_model if native.kind in ("kata", "hang")
+            else cfg.use_letter_model):
         return None
-    best, spelling = 0.0, ""
-    for r in other.readings:
-        if r.text.isascii() and r.text.isalpha():
+    best, spelling = DEAD, ""
+    for r in other.readings[:_MAX_READINGS]:
+        if len(r.text) > 1 and r.text.isascii() and r.text.isalpha():
             score = model_score(native.kind, native.native, r.text)
             if score > best:
                 best, spelling = score, r.text
-    if best < lo:
+    if best < cfg.model_lo:
         return None
-    x = min(1.0, math.log(best / lo) / math.log(hi / lo))
-    return (low + (high - low) * x, f"{_LABEL[native.kind]}-transliteration-model (learned unit→letters)",
-            f"{native.native}~{spelling} p={best:.2f}")
+    x = min(1.0, (best - cfg.model_lo) / (cfg.model_hi - cfg.model_lo))
+    return (cfg.model_min + (cfg.model_max - cfg.model_min) * x, f"{_LABEL[native.kind]}-transliteration-model (learned)",
+            f"{native.native}~{spelling} {best:.2f}")
 
 
 # ------------------------------------------------------------------ variants
@@ -105,8 +149,7 @@ def _word_token(kind, native, cfg):
     """Token for one native word: its dictionary spellings, or a romanisation marked for the learned model."""
     hit = foreign_pack().word(kind, native)
     if hit:
-        weight = cfg.han_model_alt_weight if kind == "han" else cfg.loan_model_alt_weight
-        return Token(hit[0][0], [Alt("dict", s, weight) for s, _ in hit[1:]], src="foreign", native=native,
+        return Token(hit[0][0], [Alt("dict", s, cfg.dictionary_weight) for s, _ in hit[1:]], src="foreign", native=native,
                      fold="foreign", kind=kind)
     if kind == "han":
         roman = "".join(pinyin(c) or "" for c in native)
@@ -210,6 +253,15 @@ def _han_variants(tokens, cfg):
             break
 
 
+def _unspaced_hangul(text, cfg):
+    """Modern Chinese names are written by sound and without a space: 저우리치 = Chow | Richie, 루쉰 = Lu | Xun."""
+    for cut in range(1, min(3, len(text))):
+        toks = [_word_token("hang", text[:cut], cfg), _word_token("hang", text[cut:], cfg)]
+        label = "Hangul by sound" if text[0] in core()["koSurnames"] else "Hangul by sound (not a Korean surname)"
+        yield f"{label} {text[:cut]}|{text[cut:]}", Transliteration.with_roles(toks[:1], toks[1:], log=[LogEntry(
+            text, " | ".join(t.text for t in toks), "foreign name written by sound, family-first")])
+
+
 def _loan_variants(tokens, cfg):
     kinds = set()
     for t in tokens:
@@ -221,8 +273,13 @@ def _loan_variants(tokens, cfg):
     pack = foreign_pack()
     real = [t for t in tokens if not _LATIN_INITIAL.fullmatch(t)]
     if kind == "hang" and len(real) == 1 and len(real[0]) <= 3 and not pack.word(kind, real[0]):
+        if cfg.use_sino_korean and cfg.use_loan_model and len(real) == len(tokens) and len(real[0]) >= 2:
+            yield from _unspaced_hangul(real[0], cfg)
+            yield "Hangul → single foreign name", _variant(kind, tokens, real[0], "written by sound", cfg)
         return                                      # a short single Hangul token is a Korean name
     script, lang = ("katakana", "ja") if kind == "kata" else ("Hangul", "ko")
+    if kind == "hang" and len(tokens) == 1 and len(real[0]) <= 5 and cfg.use_sino_korean and cfg.use_loan_model:
+        yield from _unspaced_hangul(real[0], cfg)
     yield (f"{script.capitalize()} → foreign name",
            _variant(kind, tokens, " ".join(tokens), f"{script} foreign-name dictionary (Wikidata {lang}↔en)", cfg))
 
