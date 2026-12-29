@@ -242,7 +242,7 @@ def _roles(variant, order, toks):
 
     sizes = (1, 2) if n >= 3 else (1,)
     if order == "comma":
-        return [family_first(k) for k in sizes]
+        return [family_first(min(max(variant.norm.family_size, 1), n - 1))]
     out = []
     for k in sizes:
         if order != "family-first":
@@ -429,10 +429,11 @@ class NameMatcher:
             if vn:
                 found.score = vn[0]
                 found.notes.append(vn[1])
-        if found is None:
-            return Alignment(0.0, notes=["empty name"])
-
         ca, cb, han = va.norm.clean, vb.norm.clean, va.primary == vb.primary == "Han"
+        if found is None:
+            if not ca.strip("· ") or not cb.strip("· "):     # nothing, or only the separator of foreign names
+                return Alignment(0.0, notes=["empty name"])
+            found = Alignment(0.0, notes=["no readable tokens"])     # e.g. characters without a transliteration
         if ca and ca == cb:
             found.score, found.exact = 1.0, True
             found.notes.insert(0, "exact match after Stage-1 normalization")

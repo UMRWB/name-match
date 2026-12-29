@@ -103,6 +103,8 @@ def _letter_script(ch):
         return "Latin" if ch.isalpha() else None
     if unicodedata.category(ch)[0] not in "LM":
         return None
+    if ch == "ー":                      # shared by both kana scripts, but only names in katakana use it
+        return "Katakana"
     return RAW_SCRIPT[ch] or "Other"
 
 

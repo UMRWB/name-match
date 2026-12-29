@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from . import adjudication
 from .classifier import MetaClassifier, features
+from .endpoints import EndpointError
 from .matcher import MATCH, NameMatcher
 from .resources import samples
 
@@ -46,7 +47,7 @@ class Metrics(NamedTuple):
     """Counts and rates at one threshold."""
     threshold: float
     tp: int
-    fp: float
+    fp: float               # fractional in per-category rows, where the shared negatives are scaled
     fn: int
     tn: int
     precision: float
@@ -226,10 +227,18 @@ class Evaluation:
                 and adjudication.eligibility(r.result, config)[0]]
         todo = grey if max_calls is None else grey[:max_calls]
         verdicts, overrides, correct, changed, changed_right = {}, 0, 0, 0, 0
+        failed, error = 0, None
         for i, r in enumerate(todo):
             if progress:
                 progress(i, len(todo))
-            out = adjudication.adjudicate(r.result, config, adjudicator, min_confidence)
+            try:
+                out = adjudication.adjudicate(r.result, config, adjudicator, min_confidence)
+            except EndpointError as e:
+                failed, error = failed + 1, str(e)
+                if failed > 2:              # the server is down or refuses: stop, but report what was judged
+                    todo = todo[:i + 1]
+                    break
+                continue
             if not out.applied:
                 continue
             verdicts[id(r)] = out
@@ -241,7 +250,7 @@ class Evaluation:
                 changed_right += is_match == bool(r.pair.label)
         after = [((verdicts[id(r)].decision == MATCH if id(r) in verdicts else r.score >= config.threshold), r.pair.label)
                  for r in self.rows]
-        return {"pairs": len(self.rows), "grey_zone": len(grey), "judged": len(todo), "overrides": overrides,
+        return {"pairs": len(self.rows), "grey_zone": len(grey), "judged": len(todo) - failed, "failed": failed, "error": error, "overrides": overrides,
                 "overrides_correct": correct, "changed": changed, "changed_correct": changed_right,
                 "before": self.at(), "after": threshold_metrics(after, 0.5)}
 

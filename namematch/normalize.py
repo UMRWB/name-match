@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from . import tables
 from .scripts import MAJOR, SCRIPT, primary_script, script_counts, strip_marks
 
+#: No real name is longer; the limit keeps the cost of garbage input bounded.
+MAX_TOKENS = 64
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 _BRACKETS = re.compile("[(\\[{（【「『\"“«][^)\\]}）】」』\"”»]*[)\\]}）】」』\"”»]")
 _PARTICLES = re.compile(r"\b(?:a/l|a/p|s/o|d/o|bin|binti|bte|bt)\b", re.I)
@@ -47,7 +49,7 @@ class Normalized:
     counts: dict                    # script -> number of letters
     primary: str                    # dominant script
     order: str                      # family-first, given-first, comma or auto
-    comma: bool = False
+    family_size: int = 0            # number of tokens before the comma in "Family, Given"
     titles: list = field(default_factory=list)
     aliases: list = field(default_factory=list)
     notes: list = field(default_factory=list)
@@ -59,10 +61,14 @@ class Normalized:
 
 def fold_marks(ch, script):
     """Script-aware removal of diacritics from one character."""
+    if "\u0300" <= ch <= "\u036f":             # stress marks that have no composed form: Ива́нов
+        return ""
+    if _ARABIC_MARKS.match(ch):                # vowel signs and tatweel
+        return ""
     if script in ("Latin", "Greek"):
         return strip_marks(ch)
     if script == "Arabic":
-        return "" if _ARABIC_MARKS.match(ch) else ch.translate(_ARABIC_FOLD)
+        return ch.translate(_ARABIC_FOLD)
     if script == "Hebrew":
         return "" if "\u0591" <= ch <= "\u05c7" else ch
     return ch
@@ -128,7 +134,6 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True):
         s = _drop_genitive_no(_PARTICLES.sub(" ", s))
     if repair_homoglyphs:
         s = _repair_homoglyphs(s, notes)
-    comma = "," in s and "、" not in s
 
     if re.search("[İıŞşĞğ]", s):
         s = s.replace("İ", "i").replace("I", "ı")
@@ -143,18 +148,31 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True):
     if len(titles) == 1 and _SHEIKH.match(titles[0]) and len(stripped.split()) == 1:
         titles.clear()
         stripped = s
-    s = _SUFFIX.sub(take_title, _ARABIC_TITLE.sub(take_title, stripped))
+    if not stripped:                            # "Tun Tun": the whole name looks like honorifics
+        titles.clear()
+        stripped = s
+    s = _ARABIC_TITLE.sub(take_title, stripped)
+    while _SUFFIX.search(s):                    # "John Smith, MBA, PhD"
+        s = _SUFFIX.sub(take_title, s)
     if _HAN_TITLE.sub("", s):
         s = _HAN_TITLE.sub(take_title, s)
 
     s = _APOSTROPHES.sub("", fold_text(s))              # o'brien -> obrien, ch'en -> chen
     s = _DOTS.sub(" · ", s)                             # separator of foreign names written in Han / kana
-    s = "".join(ch if MAJOR[ch] in "LMN" or ch == "·" else " " for ch in s)
-    tokens = [t[:-1] if _TONE_DIGIT.match(t) else t for t in s.split()]
+    s = "".join(ch if MAJOR[ch] in "LMN" or ch == "·" else " , " if ch == "," else " " for ch in s)
+    words = s.split()
+    family_size = words.index(",") if "," in words else 0
+    tokens = [t[:-1] if _TONE_DIGIT.match(t) else t for t in words if t != ","]
+    if family_size >= len(tokens):              # nothing after the comma
+        family_size = 0
+    if len(tokens) > MAX_TOKENS:
+        notes.append(f"only the first {MAX_TOKENS} of {len(tokens)} words are used")
+        tokens = tokens[:MAX_TOKENS]
+        family_size = min(family_size, MAX_TOKENS - 1)
     counts = script_counts("".join(tokens))
     primary = primary_script(counts)
     if primary != "Han":
         tokens = [t for t in tokens if t != "·"]
     if order not in ("family-first", "given-first"):
-        order = "comma" if comma else "auto"
-    return Normalized(raw, nfkc, " ".join(tokens), tokens, counts, primary, order, comma, titles, aliases, notes)
+        order = "comma" if family_size else "auto"
+    return Normalized(raw, nfkc, " ".join(tokens), tokens, counts, primary, order, family_size, titles, aliases, notes)
