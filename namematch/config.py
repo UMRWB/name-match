@@ -12,7 +12,8 @@ ENTITY_TYPES = ("auto", "person", "organisation")
 #: Operating points that maximise F1 on a labelled development split, per script.
 DEFAULT_SCRIPT_THRESHOLDS = MappingProxyType({
     "Devanagari": 0.81, "Bengali": 0.84, "Tamil": 0.66, "Telugu": 0.73, "Kannada": 0.81, "Malayalam": 0.73,
-    "Gujarati": 0.73, "Gurmukhi": 0.74, "Hangul": 0.69,
+    "Gujarati": 0.73, "Gurmukhi": 0.74, "Hangul": 0.69, "Han": 0.77,
+    "Katakana": 0.79,
 })
 
 
@@ -28,7 +29,7 @@ def _choice(default, choices, doc):
     return field(default=default, metadata={"choices": choices, "doc": doc, "group": "Modes"})
 
 
-_AGG, _TOK, _FOLD, _MODEL = "Aggregation", "Token scoring", "Script-specific scores", "Transliteration models"
+_AGG, _TOK, _FOLD, _MODEL = "Aggregation", "Token scoring", "Script-specific scores", "Learned transliteration"
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,17 @@ class Config:
     join_penalty: float = _num(0.98, 0, 1, "Multiplier for joined-token matches (Wei Ming = Weiming)", _AGG)
     struct_penalty: float = _num(0.88, 0, 1, "Multiplier when the surname/given boundary differs", _AGG)
     initial_only_cap: float = _num(0.80, 0, 1, "Cap when only initials agree", _AGG)
+    conflict_factor: float = _num(0.88, 0, 1, "Multiplier when each name (3+ words) has a word the other lacks", _AGG)
+    filiation_cap: float = _num(0.70, 0, 1, "Cap for X bin Y against Y bin X", _AGG)
+    organisation_translated: float = _num(0.50, 0, 1, "Operating point of organisation names in two languages", _AGG)
+    organisation_concept: float = _num(0.92, 0, 1, "Organisation words with the same meaning (завод = plant)", _AGG)
+    organisation_acronym: float = _num(0.90, 0, 1, "Organisation acronym vs the words it stands for", _AGG)
+    organisation_form_penalty: float = _num(0.95, 0, 1, "Multiplier for different kinds of legal form (LLC / JSC)", _AGG)
+    organisation_generic_only: float = _num(0.80, 0, 1, "Multiplier when only general organisation words agree", _AGG)
     patronymic_cap: float = _num(0.78, 0, 1, "Cap when patronymics conflict", _AGG)
+    number_cap: float = _num(0.60, 0, 1, "Cap when regnal or generational numbers differ (Louis XV / XVI)", _AGG)
+    epithet_credit: float = _num(0.92, 0, 1, "Multiplier when a title or epithet was set aside on one side", _AGG)
+    epithet_same_number: float = _num(0.98, 0, 1, "The same when both names carry the same number", _AGG)
     partial_credit: float = _num(0.92, 0, 1, "Multiplier for a single-token name matching part of a longer one", _AGG)
 
     # --- stage 3: token scoring
@@ -73,20 +84,16 @@ class Config:
     elision_score: float = _num(0.88, 0, 1, "Syllable elision", _FOLD)
     japanese_fold_score: float = _num(0.95, 0, 1, "Japanese romanisation fold", _FOLD)
     korean_fold_score: float = _num(0.90, 0, 1, "Korean romanisation fold", _FOLD)
+    sino_korean_weight: float = _num(0.93, 0, 1, "Pinyin alternatives of a Hangul syllable (Chinese names in Korean)", _FOLD)
     indic_fold_score: float = _num(0.93, 0, 1, "Indic romanisation fold", _FOLD)
     loan_fold_score: float = _num(0.92, 0, 1, "Katakana loan-name skeleton", _FOLD)
 
-    # --- learned transliteration models (Western names written in Han / katakana / Hangul)
-    han_model_alt_weight: float = _num(0.97, 0, 1, "Weight of secondary dictionary spellings (Han)", _MODEL)
-    han_model_min: float = _num(0.65, 0, 1, "Lowest token score the Han model can give", _MODEL)
-    han_model_max: float = _num(0.95, 0, 1, "Highest token score the Han model can give", _MODEL)
-    han_model_lo: float = _num(0.04, 1e-6, 1, "Likelihood mapped to the lowest score (Han)", _MODEL)
-    han_model_hi: float = _num(0.5, 1e-6, 1, "Likelihood mapped to the highest score (Han)", _MODEL)
-    loan_model_alt_weight: float = _num(0.97, 0, 1, "Weight of secondary dictionary spellings (kana / Hangul)", _MODEL)
-    loan_model_min: float = _num(0.70, 0, 1, "Lowest token score the kana / Hangul model can give", _MODEL)
-    loan_model_max: float = _num(0.95, 0, 1, "Highest token score the kana / Hangul model can give", _MODEL)
-    loan_model_lo: float = _num(0.1, 1e-6, 1, "Likelihood mapped to the lowest score (kana / Hangul)", _MODEL)
-    loan_model_hi: float = _num(0.3, 1e-6, 1, "Likelihood mapped to the highest score (kana / Hangul)", _MODEL)
+    # --- learned transliteration models
+    dictionary_weight: float = _num(0.97, 0, 1, "Weight of secondary spellings in the transliteration dictionaries", _MODEL)
+    model_min: float = _num(0.60, 0, 1, "Token score where the learned model starts to count", _MODEL)
+    model_max: float = _num(0.95, 0, 1, "Highest token score the learned model can give", _MODEL)
+    model_lo: float = _num(-1.0, -9, 9, "Log-odds mapped to the lowest score", _MODEL)
+    model_hi: float = _num(2.0, -9, 9, "Log-odds mapped to the highest score", _MODEL)
 
     # --- modes
     assignment: str = _choice("one-to-one", ("one-to-one", "classic"), "Monge-Elkan assignment: one-to-one, or classic many-to-one")
@@ -110,6 +117,10 @@ class Config:
     use_vietnamese: bool = _flag(True, "Vietnamese structure rule (given name = last syllable, middle optional)")
     use_loan_fold: bool = _flag(True, "Katakana foreign names: loan-word skeleton")
     use_latin_slavic: bool = _flag(True, "Latin-to-Latin Slavic spelling fold (Kowalczyk = Kovalchik)")
+    use_conflicts: bool = _flag(True, "Conflicting words, numbers and father-son order lower the score")
+    use_epithets: bool = _flag(True, "Regnal numbers (IV = 四世 = 4세), noble titles and epithets (Duke of ...)")
+    use_kanji_variants: bool = _flag(True, "Japanese names written with simplified or old character forms")
+    use_sino_korean: bool = _flag(True, "Hangul: Chinese names in Korean reading, unspaced foreign names")
     use_partial_names: bool = _flag(True, "Partial names: a single-token name matches a token of a longer name")
     use_script_calibration: bool = _flag(True, "Per-script calibration of the final score (the raw score is kept)")
     use_muhammad: bool = _flag(True, "Muhammad / Md. / Mo. equal; a leading Muhammad is optional in names of 3+ tokens")
@@ -119,6 +130,8 @@ class Config:
     use_han_foreign: bool = _flag(True, "Han transliterations of Western names: dictionary + learned syllable model")
     use_han_model: bool = _flag(True, "Unseen Han transliteration words: learned phonetic model (heuristic)")
     use_loan_foreign: bool = _flag(True, "Katakana / Hangul transliterations of Western names: dictionary + learned unit model")
+    use_letter_dictionary: bool = _flag(True, "Arabic, Hebrew, Cyrillic: learned name dictionary")
+    use_letter_model: bool = _flag(True, "Arabic, Hebrew, Cyrillic: learned letter model")
     use_loan_model: bool = _flag(True, "Unseen katakana / Hangul words: learned phonetic model (heuristic)")
 
     script_thresholds: dict = field(
@@ -147,9 +160,8 @@ class Config:
                 raise ValueError(f"{f.name} must be true or false, got {value!r}")
         if self.grey_low > self.grey_high:
             raise ValueError("grey_low must not be greater than grey_high")
-        for name in ("han_model", "loan_model"):
-            if getattr(self, name + "_lo") >= getattr(self, name + "_hi"):
-                raise ValueError(f"{name}_lo must be smaller than {name}_hi")
+        if self.model_lo >= self.model_hi:
+            raise ValueError("model_lo must be smaller than model_hi")
 
     # --- derivation and (de)serialisation
     def replace(self, **changes):

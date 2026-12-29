@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 from functools import lru_cache
 from importlib import resources as _res
 
@@ -19,6 +20,12 @@ def _read(name):
 def core():
     """Pinyin / Jyutping tables, surnames, nicknames, lexicon, legal forms ..."""
     return json.loads(_read("core.json"))
+
+
+@lru_cache(maxsize=None)
+def organisation_data():
+    """Legal forms with their class, and organisation words with their meaning (rigour, MIT)."""
+    return json.loads(_read("organisations.json"))
 
 
 @lru_cache(maxsize=None)
@@ -77,6 +84,10 @@ class CjkPack:
         i = ("ja", "ko", "vi").index(language)
         return parts[i].split(",") if i < len(parts) and parts[i] else []
 
+    def characters(self, language):
+        """All characters with a reading in *language*."""
+        return [c for c in self._chars if self.char_readings(c, language)]
+
     @lru_cache(maxsize=4096)
     def nanori(self, ch, kind):
         """{role: [(reading, probability)]}; role F = first/middle, L = last, O = only kanji of the name."""
@@ -111,45 +122,55 @@ def cjk_pack():
 
 
 class ForeignPack:
-    """Dictionaries and letter models for Western names written in Han, katakana or Hangul."""
+    """Dictionaries and letter models learned from names written in two scripts.
 
-    #: section marker in the data file -> (is_model, script kind)
-    _SECTIONS = {"T": (False, "han"), "M": (True, "han"), "K": (False, "kata"), "k": (True, "kata"),
-                 "H": (False, "hang"), "h": (True, "hang")}
+    Script kinds: han, kata, hang (Western names only), arab, hebr, cyrl.
+    """
+
+    #: probability of a letter chunk that was never seen for a unit; longer chunks are less likely still
+    _UNSEEN = (0.004, 4e-4, 8e-6, 1.6e-7, 3.2e-9)
 
     def __init__(self):
-        self._words = {"han": {}, "kata": {}, "hang": {}}
-        self._models = {"han": {}, "kata": {}, "hang": {}}
-        is_model, kind = False, "han"
+        self._sections, current = {}, None
         for line in _read("foreign.txt").split("\n"):
-            if not line:
-                continue
-            if line[0] == "@":
-                is_model, kind = self._SECTIONS[line[1]]
-                continue
-            key, _, value = line.partition(" ")
-            (self._models if is_model else self._words)[kind][key] = value
-        self.max_han = max(map(len, self._words["han"]))
+            if line[:1] == "@":
+                current = self._sections[line[1:]] = {}
+            else:
+                key, _, value = line.partition(" ")
+                current[key] = value
+        self._letters = {c: int(v) / 1000 for c, v in self._sections["letters"].items()}
+        self.max_han = max(map(len, self._sections["han words"]))
 
     @lru_cache(maxsize=65536)
     def word(self, kind, native):
         """[(english spelling, count)] or None."""
-        value = self._words[kind].get(native)
+        value = self._sections[kind + " words"].get(native)
         if not value:
             return None
         return [(s, int(n) if n else 1) for s, _, n in (x.partition(":") for x in value.split(","))]
 
     @lru_cache(maxsize=None)
+    def surprise(self, letters):
+        """-log probability of a letter chunk in names in general."""
+        return sum(self._letters.get(c, 7.0) for c in letters)
+
+    @lru_cache(maxsize=None)
+    def unseen(self, letters):
+        """Log-likelihood ratio of a chunk that was never seen for a unit."""
+        return math.log(self._UNSEEN[len(letters)]) + self.surprise(letters)
+
+    @lru_cache(maxsize=None)
     def unit_model(self, kind, unit):
-        """({letters: probability}, highest probability) for one syllable or mora, or None."""
-        value = self._models[kind].get(unit)
+        """{letters: log-likelihood ratio} for one native unit (or two, joined by +), or None."""
+        value = self._sections[kind + " model"].get(unit)
         if not value:
             return None
-        probs = {}
+        out = {}
         for item in value.split(","):
             letters, _, p = item.rpartition(":")
-            probs["" if letters == "_" else letters] = int(p) / 1000
-        return probs, max(probs.values())
+            letters = "" if letters == "_" else letters
+            out[letters] = math.log(int(p) / 1000 + self._UNSEEN[len(letters)]) + self.surprise(letters)
+        return out
 
 
 @lru_cache(maxsize=None)
@@ -164,7 +185,7 @@ def info():
         "name_pack_spellings": pack.spellings,
         "name_pack_classes": 1 + max(int(i) for v in pack._ids.values() for i in v.split(" ")),
         "japanese_surnames": len(cjk.surnames), "japanese_given_names": len(cjk.given), "cjk_characters": len(cjk._chars),
-        "han_foreign_words": len(foreign._words["han"]), "han_model_syllables": len(foreign._models["han"]),
-        "katakana_foreign_words": len(foreign._words["kata"]), "katakana_model_units": len(foreign._models["kata"]),
-        "hangul_foreign_words": len(foreign._words["hang"]), "hangul_model_units": len(foreign._models["hang"]),
+        **{kind.replace(" ", "_"): len(entries) for kind, entries in sorted(foreign._sections.items()) if kind != "letters"},
+        "organisation_legal_forms": len(organisation_data()["forms"]),
+        "organisation_words": len(organisation_data()["concepts"]),
     }

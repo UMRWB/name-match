@@ -1,11 +1,80 @@
 # NameMatch build notes
 
-This package is a port of the NameMatch HTML app. The first part describes the port. The second part is the app's own
-build log: what each stage does, why, and the accuracy its author measured. Figures in the build log on the full
-tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were not measured again, because only
-samples of those sets are bundled. "This app", "the page" and "browser" there refer to the HTML app.
+This package is a port of the NameMatch HTML app. The first part describes what was improved after the port, the second the
+port itself. The third part is the app's own build log: what each stage does, why, and the accuracy its author measured.
+Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
+not measured again. "This app", "the page" and "browser" there refer to the HTML app.
+
+## Improvements after the port
+
+The port was measured on 42,595 labelled pairs and changed where it failed. Every data set was split in two halves by a hash of
+the Latin name. Errors were read and settings chosen on the first half only; for the second half only totals were looked
+at, several times during the work. No name of either half was used to train the new models. The app's own Han, katakana and
+Hangul dictionaries and its name pack may contain some of them; both columns below use those, so it does not explain the gain. Threshold 0.85 throughout; figures are for the second half (20,313 pairs):
+
+| Held-out set | Pairs | F1 before | F1 now |
+|---|---|---|---|
+| Hebrew | 1,600 | 49.4% | 97.4% |
+| Arabic | 1,600 | 69.2% | 97.7% |
+| Chinese | 1,600 | 82.1% | 87.6% |
+| Korean | 1,600 | 87.7% | 94.1% |
+| Japanese (all scripts) | 1,600 | 93.4% | 94.5% |
+| Katakana | 1,600 | 93.5% | 95.9% |
+| Russian | 1,600 | 93.7% | 98.5% |
+| Eight languages of the former Soviet Union (tamga, Wikidata) | 2,720 | 95.5% | 97.8% |
+| OFAC people | 1,158 | 97.8% | 97.9% |
+| OFAC organisations | 1,200 | 73.1% | 86.5% |
+| tamga people | 2,196 | 98.0% | 98.0% |
+| tamga organisations (positives only) | 353 | 66.5% | 79.9% |
+| OpenSanctions name_bench, people | 278 | 76.6% | 84.7% |
+| OpenSanctions name_bench, other | 284 | 72.0% | 77.6% |
+| synthetic, seed 77 | 924 | 96.3% | 96.4% |
+| **all pairs: wrong decisions** | 20,313 | **2,222 (10.9%)** | **977 (4.8%)** |
+
+Over all pairs recall rose from 78.3% to 91.7%; precision stayed the same (97.7% and 97.8%). The first six sets have 700 name
+pairs from Wikidata labels and 900 negatives (same surname, same given name, random) each.
+
+What changed, and what it is worth on the held-out half (wrong decisions if only that part is switched off):
+
+| Change | Setting | Without it |
+|---|---|---|
+| Learned letter model for Arabic, Hebrew and Cyrillic | `use_letter_model` | 1,500 |
+| Learned word dictionary for the same scripts (69,000 words) | `use_letter_dictionary` | 1,031 |
+| Regnal numbers, noble titles, epithets | `use_epithets` | 1,040 |
+| Conflicts: a different word on each side, X bin Y against Y bin X, different numbers | `use_conflicts` | 1,013 |
+| Chinese names in Korean reading | `use_sino_korean` | 1,003 |
+| Japanese names in simplified or old characters | `use_kanji_variants` | 987 |
+| Organisations by meaning, all settings `organisation_*` | – | not separable |
+
+- **Learned transliteration.** Expectation-maximisation aligns 1 or 2 native letters with up to 4 Latin letters. A pair of
+  words is scored by the log-likelihood ratio "this word explains these letters" against "letters by chance", which beat the
+  former relative likelihood in every script. The mean per letter hides one wrong syllable in a long word, so the worst
+  contiguous stretch counts as well. The same model replaced the one for Han, katakana and Hangul. Training pairs in a
+  different word order (Hungarian, Japanese, Korean) are rearranged after a first round; in Hangul that cut the
+  unusable pairs from 9,282 to 3,793.
+- **Hangul.** Chinese names in Korean reading (사마상여 = Sima Xiangru) or by sound without a space (루쉰 = Lu Xun). They are only
+  compared with names in Pinyin, otherwise they cause false matches among Korean names.
+- **Azerbaijani and Uzbek Latin** (Cəfərov = Jafarov, Xolmatov = Kholmatov).
+- **Organisations.** 3,100 words with their meaning in many languages (rigour) plus beginnings of Slavic words; misspelt and
+  transliterated Russian legal forms; partial acronyms; numbers; joined words; Chinese, Japanese and Korean names cut at known
+  words. Names in two languages have their own operating point.
+- **Search keys** include the most probable Latin spellings of unseen native words.
+- **Errors found on the way:** 金 as a Korean surname was read Geum instead of Kim; names such as Robert Plant were compared as
+  companies because of the word "plant"; numbers formed a script group of their own, so "Yard No. 455 Iran Marine" equalled
+  "Yard No. 9918779 Zvezda".
+
+Tried and dropped because they did not reduce errors: a cap for two established names that only look alike (Michael /
+Michelle), and a lower model score when the dictionary knows other spellings of the native word.
+
+Of 800 pairs scored by the original app, 6 now get another decision; they are listed in `tests/test_matching.py`.
+
+Limits of these figures: Wikidata labels contain errors, and some positives cannot be recognised by name (stage names, married
+names, translated company names), so the remaining 4.8% are not all mistakes of the matcher. The halves share the common
+words of names, as real data would. The name_bench sets are small, and their labels treat one-letter differences in both ways.
 
 ## What the port changes
+
+This describes the first version of the port, before the improvements above.
 
 The engine was compared with the original JavaScript on 10,208 pairs, and on 1,411 pairs with each of its 27 switches
 turned off. Scores are identical (to 1e-9) except where the original has one of these errors:
@@ -216,12 +285,13 @@ Data: Wikidata labels (CC0) for katakana and Hangul pairs, JMnedict (EDRDG, CC B
 - Name reference pack and legal forms: [rigour](https://github.com/opensanctions/rigour) (MIT, Wikidata-derived); independent benchmark: [tamga-benchmark](https://github.com/alibek-git/tamga-benchmark) (CC BY 4.0); design reference: [OpenSanctions logic-v2](https://www.opensanctions.org/articles/2025-09-11-logic-v2/)
 - Round 3 data: [JMnedict](http://ftp.edrdg.org/pub/Nihongo/JMnedict.xml.gz) (EDRDG licence, CC BY-SA 4.0); [Unihan database](https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip) (Unicode licence); held-out labels from [Wikidata](https://query.wikidata.org/sparql) (CC0)
 - Round 5 data: Chinese and English labels of people from [Wikidata](https://query.wikidata.org/sparql) (CC0), used to learn the Han → Western transliteration dictionary and syllable model.
+- Improvements after the port: [NETransliteration-COLING2018](https://github.com/steveash/NETransliteration-COLING2018) (Wikidata names, CC0; [Merhav and Ash 2018](https://arxiv.org/abs/1808.02563)), Wikidata snapshot and OFAC extract of [tamga-benchmark](https://github.com/alibek-git/tamga-benchmark); organisation vocabulary of [rigour](https://github.com/opensanctions/rigour) (MIT); evaluation cases of [nomenklatura](https://github.com/opensanctions/nomenklatura) (MIT, not bundled); old and new Japanese character forms from [OpenCC](https://github.com/BYVoid/OpenCC) (Apache 2.0)
 - Optional embedding model: [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) via [Ollama](https://ollama.com/library/bge-m3); scaling references: [Splink](https://github.com/moj-analytical-services/splink), [FAISS](https://github.com/facebookresearch/faiss)
 
 ## Known limits
 
-- Han transliterations of Western names (乔治·布什) are now translated back through a Wikidata-derived dictionary plus a learned phonetic model (round 5); unseen surnames score about 0.75 to 0.85, and Arabic, Indian and smaller European names written in Han have thin coverage.
+- Western names written in Han are the weakest case for people (held-out recall 81%): the transliteration loses sounds, and Hong Kong names often pair an English given name with a Chinese one.
 - Name order is inferred by testing both orders and penalising a swap by 4%. A Western given name that is also a Chinese surname can resolve ambiguously: set the order hint when you know it.
 - Latin-to-Latin variants between Slavic romanisations (Topuzidis vs Topuzydys) are only recovered when a Cyrillic original or the name pack provides the link. There is no Beider-Morse implementation.
-- Organisation names that are translated rather than transliterated need a translation step (the LLM adjudicator is the intended route). Japanese irregular readings, unseen Hangul surnames in Western names, and Tamil and Bengali (where namesakes are common) remain the weakest cases; see rounds 3 and 6 above.
+- Translated organisation names are only recognised when their words are in the vocabulary (mostly Russian, Ukrainian, Belarusian and English); about a quarter of the OFAC aliases are still missed. Japanese irregular readings, and Tamil and Bengali (where namesakes are common) remain the weakest cases; see rounds 3 and 6 above.
 - Heteronyms, regional variants (Hakka, Teochew, Thai romanisation), Sinhala, Thai, Khmer, Burmese and other Southeast Asian scripts are handled by the generic table only and have not been evaluated.

@@ -14,7 +14,7 @@ from typing import NamedTuple, Optional
 from . import tables
 from .metrics import rules
 from .normalize import fold_text
-from .resources import core
+from .resources import core, foreign_pack
 from .scripts import RAW_SCRIPT, all_script
 from .tokens import Alt, Token
 
@@ -167,6 +167,16 @@ def segment(s):
             if best[j] is not None and s[j:i] in inventory and (best[i] is None or len(best[j]) + 1 < len(best[i])):
                 best[i] = best[j] + (s[j:i],)
     return best[n] if best[n] and len(best[n]) >= 2 else None
+
+
+@lru_cache(maxsize=50_000)
+def is_pinyin(word):
+    """The word consists of one or more Pinyin syllables."""
+    inventory = pinyin_syllables()
+    reachable = [True] + [False] * len(word)
+    for i in range(1, len(word) + 1):
+        reachable[i] = any(reachable[j] and word[j:i] in inventory for j in range(max(0, i - 6), i))
+    return reachable[-1] and bool(word)
 
 
 # ------------------------------------------------------------------ Han
@@ -330,6 +340,21 @@ def latin_slavic_fold(s):
 
 # ------------------------------------------------------------------ generic scripts
 
+_LEARNED = {"Arabic": "arab", "Hebrew": "hebr", "Cyrillic": "cyrl"}
+
+
+def _learned(token, script, cfg):
+    """Add the learned dictionary spellings and mark the token for the learned letter model."""
+    kind = _LEARNED.get(script)
+    if not kind or " " in token.native or not (cfg.use_letter_dictionary or cfg.use_letter_model):
+        return token
+    known = {r.text for r in token.readings}
+    hit = foreign_pack().word(kind, token.native) if cfg.use_letter_dictionary else None
+    extra = [Alt("dict", s, cfg.dictionary_weight) for s, _ in hit or () if s not in known]
+    return Token(token.text, extra + list(token.alts), src=token.src, native=token.native, abjad=token.abjad, fold="foreign",
+                 kind=kind)
+
+
 def generic(tokens, primary, cfg):
     """Cyrillic, Arabic, Greek, Hebrew, Thai, kana ...: name lexicon first, then the ICU-style table."""
     out, log = [], []
@@ -358,18 +383,48 @@ def generic(tokens, primary, cfg):
                 alts += _cyrillic_alts(native, hit[0])
             if plain and plain != hit[0]:
                 alts.append(Alt("icu", plain, cfg.alt_weight - 0.03))
-            out.append(Token(hit[0], alts, src="lexicon", native=native, abjad=abjad))
+            out.append(_learned(Token(hit[0], alts, src="lexicon", native=native, abjad=abjad), primary, cfg))
             log.append(LogEntry(native, hit[0] + (f" (+{', '.join(a.text for a in alts)})" if alts else ""),
                                 "name lexicon (curated) + ICU-style table"))
         else:
-            out.append(Token(plain, _cyrillic_alts(native, plain) if cfg.use_slavic else (), src="icu", native=native,
-                             abjad=abjad))
+            out.append(_learned(Token(plain, _cyrillic_alts(native, plain) if cfg.use_slavic else (), src="icu",
+                                      native=native, abjad=abjad), primary, cfg))
             log.append(LogEntry(native, plain, "kana → Hepburn-style (ICU-style table)" if primary in ("Hiragana", "Katakana")
                                 else f"ICU-style transliteration table ({primary})"))
     return Transliteration(out, log=log)
 
 
-def latin(tokens, clean):
+_TURKIC_ENDING = re.compile(r"(?:[oe]v|[oe]va|yev|yeva|zade|zoda|zada|oglu|ogli|qizi|l[iı]|[oe]vich|[oe]vna)$")
+_AZERBAIJANI = str.maketrans({"ə": "a", "c": "j", "ç": "ch", "ş": "sh", "x": "kh", "q": "g", "ğ": "gh", "ı": "i"})
+
+
+def _turkic_latin(words):
+    """Azerbaijani and Uzbek Latin spellings with their English equivalents: Cəfərov -> Jafarov, Xolmatov -> Kholmatov."""
+    azerbaijani = any("ə" in w for w in words)
+    if not azerbaijani and not any(_TURKIC_ENDING.search(w) and re.search("[xq]|^j|^c[aeiou]", w) for w in words):
+        return {}
+    out = {}
+    for w in words:
+        if azerbaijani:
+            forms = {w.translate(_AZERBAIJANI), w.translate(_AZERBAIJANI).replace("gh", "g").replace("j", "dzh")}
+        else:
+            uzbek = w.replace("x", "kh").replace("q", "k")
+            forms = {uzbek, re.sub(r"(?<!z)h", "kh", uzbek.replace("kh", "h")), uzbek.replace("j", "zh")}
+            forms |= {f.replace("o", "a", f.count("o") - bool(re.search("ova?$", f))) for f in tuple(forms)}
+        out[w] = sorted(NON_LATIN.sub("", translit_word(f) or f) for f in forms)
+    return out
+
+
+def latin(tokens, clean, cfg):
+    turkic = _turkic_latin(tokens) if cfg.use_latin_slavic else {}
+    if turkic:
+        toks = []
+        for w in tokens:
+            text = NON_LATIN.sub("", translit_word(w) or w) or w
+            if not text.isdigit():
+                toks.append(Token(text, [Alt("turkic", f, cfg.alt_weight) for f in turkic[w]], src="latin"))
+        return Transliteration(toks, log=[LogEntry(clean, " ".join("/".join(r.text for r in t.readings) for t in toks),
+                                                   "Azerbaijani / Uzbek Latin spelling (ə→a, c→j, x→kh, q→g/k …)")])
     if clean.isascii():
         toks = [Token(NON_LATIN.sub("", w) or w, src="latin") for w in tokens]
         toks = [t for t in toks if not t.text.isdigit()]
@@ -409,7 +464,7 @@ def transliterate(norm, cfg):
     elif primary == "Hangul":
         res = (eastasian.hangul if cfg.use_han_readings else hangul)(tokens, cfg)
     elif primary == "Latin":
-        res = latin(tokens, norm.clean)
+        res = latin(tokens, norm.clean, cfg)
     else:
         res = generic(tokens, primary, cfg)
         if any(RAW_SCRIPT[c] == "Han" for t in tokens for c in t):

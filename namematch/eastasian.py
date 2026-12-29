@@ -14,8 +14,8 @@ from .metrics import rules
 from .resources import cjk_pack, core
 from .scripts import is_han
 from .tokens import Alt, Token
-from .transliterate import (LogEntry, Transliteration, korean_alts, korean_surname_token, romanize_hangul,
-                            translit_word)
+from .transliterate import (LogEntry, Transliteration, korean_alts, korean_surname_token, pinyin, romanize_hangul,
+                            simplify, translit_word)
 
 _KANA = "\u3041-\u3096\u30a1-\u30fa\u30fc"
 _KANA_WORD = re.compile(f"[{_KANA}]+")
@@ -152,6 +152,38 @@ def _nanori_readings(text, kind, trailing=False):
     return list(dict.fromkeys(a for a, _ in beam))[:12]
 
 
+@lru_cache(maxsize=1)
+def _character_forms():
+    """Character -> all forms used in Japanese names: 樱 and 櫻 -> 桜 ...; the keys are simplified new forms."""
+    pack, table = cjk_pack(), core()["shinjitai"]
+    new_form = str.maketrans({old: new for new, old in zip(table[::2], table[1::2])})
+    used = {c for names in (pack.surnames, pack.given) for name in names for c in name if is_han(c)}
+    forms = {}
+    for c in sorted(used | set(table)):
+        for key in {simplify(c), simplify(c.translate(new_form)), c.translate(new_form)}:
+            forms.setdefault(key, []).append(c)
+    return forms, new_form
+
+
+@lru_cache(maxsize=20_000)
+def _japanese_form(text, kind):
+    """*text* with the character forms that the name dictionary uses (瀨戶山 or 濑户山 -> 瀬戸山)."""
+    pack = cjk_pack()
+    known = pack.surnames if kind == "S" else pack.given
+    if text in known:
+        return text
+    forms, new_form = _character_forms()
+    options = [""]
+    for c in text:
+        same = list(dict.fromkeys([c] + forms.get(c, []) + forms.get(simplify(c), []) + forms.get(simplify(c.translate(new_form)), [])))
+        options = [o + f for o in options for f in same[:6]][:256]
+    hits = [o for o in options if o in known]
+    if hits:
+        return max(hits, key=lambda o: len(known[o]))
+    return "".join(c if pack.nanori(c, kind) else next((f for f in forms.get(simplify(c), ()) if pack.nanori(f, kind)), c)
+                   for c in text)
+
+
 @lru_cache(maxsize=20_000)
 def _kanji_token(text, kind, trailing=False):
     """(token, how) for a kanji surname (kind S) or given name (kind G), or None."""
@@ -171,11 +203,13 @@ def _kanji_token(text, kind, trailing=False):
     return Token(readings[0], alts, src="ja-kanji", native=text, fold="japanese"), how
 
 
-def _kanji_splits(text):
+def _kanji_splits(text, forms=False):
     """Most plausible surname | given-name splits of an undivided kanji name."""
     pack, n, out = cjk_pack(), len(text), []
     for k in range(1, n):
         left, right = text[:k], text[k:]
+        if forms:
+            left, right = _japanese_form(left, "S"), _japanese_form(right, "G")
         score = ({2: 1, 1: 0.7, 3: 0.6}.get(k, 0.3) + 0.6 * (left in pack.surnames) + 0.6 * (right in pack.given)
                  + 0.2 * (n - k == 2))
         out.append((score, left, right))
@@ -266,11 +300,11 @@ def _mixed_variants(tokens, cfg):
         "surname kanji (JMnedict) + given name kana/kanji mix (kana → Hepburn, kanji → given-name readings)")]))]
 
 
-def _kanji_variants(tokens):
+def _kanji_variants(tokens, forms=False):
     if len(tokens) == 2:
-        splits = [tuple(tokens)]
+        splits = [(_japanese_form(tokens[0], "S"), _japanese_form(tokens[1], "G")) if forms else tuple(tokens)]
     elif len(tokens) == 1:
-        splits = _kanji_splits(tokens[0])
+        splits = _kanji_splits(tokens[0], forms)
     else:
         splits = []
     for left, right in splits:
@@ -349,12 +383,67 @@ def hangul(tokens, cfg):
         "Hangul → Revised Romanization + extended surname table (Yi/Lee/Rhee…) + Korean fold channel")])
 
 
+@lru_cache(maxsize=1)
+def _sino_korean():
+    """(surname readings, character readings): Hangul syllable(s) -> Pinyin of the Hanja read that way."""
+    pack, surnames, chars = cjk_pack(), {}, {}
+    family = core()["surnames"] + "".join(core()["compound"].split(" "))
+    for c in pack.characters("ko"):
+        roman = pinyin(c)
+        for reading in pack.char_readings(c, "ko") if roman else ():
+            for form in {reading, initial_sound_law(reading)}:
+                chars.setdefault(form, {})[roman] = None
+                if simplify(c) in family:
+                    surnames.setdefault(form, {})[roman] = None
+    return surnames, chars
+
+
+CHINESE_IN_KOREAN = "Chinese name in Korean reading"
+
+
+def _chinese_in_korean(tokens, cfg):
+    """Older Chinese names are written with the Korean reading of their characters: 사마상여 = Sima Xiangru."""
+    text = "".join(tokens)
+    if not 2 <= len(text) <= 4 or len(tokens) > 2 or not all("\uac00" <= c <= "\ud7a3" for c in text):
+        return
+    surnames, chars = _sino_korean()
+    compounds = [2] if len(text) > 2 and pinyin_compound(text[:2]) else []
+    for cut in [len(tokens[0])] if len(tokens) == 2 else [1] + compounds:
+        family = [surnames.get(c) for c in text[:cut]]
+        given = [chars.get(c) for c in text[cut:]]
+        if all(family) and all(given):
+            def token(options, native, weight):
+                first, *rest = options
+                return Token(first, [Alt("sino", x, weight) for x in rest], src="han", native=native)
+            if cut == 1:
+                fam = [token(family[0], text[0], cfg.sino_korean_weight)]
+            else:
+                fam = [Token(pinyin_compound(text[:2]), src="han", native=text[:2])]
+            giv = [token(g, c, cfg.sino_korean_weight) for g, c in zip(given, text[cut:])]
+            yield CHINESE_IN_KOREAN, Transliteration.with_roles(fam, giv, log=[LogEntry(
+                " ".join(tokens), f"{'/'.join(family[0])} | " + " ".join("/".join(list(g)[:4]) + ("…" if len(g) > 4 else "") for g in given),
+                "Hangul → Hanja with that reading (Unihan kHangul) → Pinyin")])
+
+
+@lru_cache(maxsize=None)
+def pinyin_compound(syllables):
+    """Pinyin of a two-character Chinese surname given in Korean reading (사마 -> sima), or ''."""
+    pack = cjk_pack()
+    for name in core()["compound"].split(" "):
+        readings = [{form for r in pack.char_readings(c, "ko") for form in (r, initial_sound_law(r))} for c in name]
+        if len(name) == 2 and all(s in r for s, r in zip(syllables, readings)):
+            return "".join(pinyin(c) or "" for c in name)
+    return ""
+
+
 def _hanja_variant(tokens, cfg):
     pack, chars = cjk_pack(), "".join(tokens)
     readings = [pack.char_readings(c, "ko") for c in chars]
     if not all(readings):
         return
     hangul_text = [r[0] for r in readings]
+    if chars[0] == "金":                          # read Geum elsewhere, but always Kim as a surname
+        hangul_text[0] = "김"
     cut = 1
     if len(tokens) >= 2:
         cut = len(tokens[0])
@@ -473,11 +562,14 @@ def extra_variants(norm, cfg):
         if mixed is not None:
             yield from mixed
             return
+    if cfg.use_sino_korean and norm.primary == "Hangul":
+        yield from _chinese_in_korean(tokens, cfg)
+        return
     if not cfg.use_han_readings or norm.primary != "Han" or not all(is_han(c) for t in tokens for c in t):
         return
     if not 2 <= sum(map(len, tokens)) <= 8:
         return
     if cfg.use_japanese:
-        yield from _kanji_variants(tokens)
+        yield from _kanji_variants(tokens, cfg.use_kanji_variants)
     yield from _hanja_variant(tokens, cfg)
     yield from _han_viet_variant(tokens, cfg)

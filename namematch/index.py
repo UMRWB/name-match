@@ -7,6 +7,7 @@ import re
 import time
 from typing import Any, NamedTuple
 
+from .foreign import likely_spellings
 from .metrics import dialect_fold, double_metaphone, skeleton
 
 _COMMON_KEY = 4000          # a key shared by more names than this says little
@@ -27,21 +28,30 @@ class SearchResult(NamedTuple):
 
 
 def blocking_keys(parsed):
-    """Double Metaphone, dialect-fold, 3-letter prefix and consonant-skeleton keys of every reading of a name."""
+    """Double Metaphone, dialect-fold, 3-letter prefix and consonant-skeleton keys of every reading of a name.
+
+    Organisations also have one key per word meaning (завод = plant).
+    """
     keys = {}
-    for v in parsed.variants:
-        for t in v.tokens:
-            for r in t.readings:
-                s = r.text
-                if len(s) < 2:
-                    continue
-                code = double_metaphone(s)[0]
-                if code:
-                    keys["d:" + code] = None
-                keys["f:" + dialect_fold(s)] = None
-                keys["p:" + s[:3]] = None
-                if t.abjad:
-                    keys["k:" + skeleton(s)] = None
+    tokens = [t for v in parsed.variants for t in v.tokens]
+    if parsed.is_organisation:
+        organisation = parsed.as_organisation()
+        tokens += organisation.tokens
+        keys.update(dict.fromkeys("c:" + c for c in organisation.concepts if c and c != "#"))
+    for t in tokens:
+        spellings = [r.text for r in t.readings]
+        if t.fold == "foreign":
+            spellings += likely_spellings(t.kind, t.native)
+        for s in spellings:
+            if len(s) < 2:
+                continue
+            code = double_metaphone(s)[0]
+            if code:
+                keys["d:" + code] = None
+            keys["f:" + dialect_fold(s)] = None
+            keys["p:" + s[:3]] = None
+            if t.abjad:
+                keys["k:" + skeleton(s)] = None
     return keys
 
 

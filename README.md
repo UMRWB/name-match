@@ -3,7 +3,7 @@
 Decides whether two names belong to the same person or organisation, across scripts and spelling systems:
 陈大文 = Chan Tai Man, Сергей Иванов = Sergei Ivanov, محمد علي = Mohammed Ali, 乔治布什 = George Bush.
 
-It is a Python port of the NameMatch HTML app. It uses only the Python standard library (3.9 or later), works offline, and
+It started as a Python port of the NameMatch HTML app and has since become more accurate. It uses only the Python standard library (3.9 or later), works offline, and
 can be used from the command line or as a library.
 
 ## Install
@@ -91,26 +91,34 @@ On Windows and macOS, scripts that use `jobs` need the usual `if __name__ == "__
 
 ## Accuracy and speed
 
+Measured on 20,313 labelled pairs. They were kept out of the training of the new models, and only their totals were looked at
+during development:
+
+| | Port of the original app | Now |
+|---|---|---|
+| Wrong decisions | 2,222 (10.9%) | 977 (4.8%) |
+| Precision | 97.7% | 97.8% |
+| Recall | 78.3% | 91.7% |
+
+The largest gains are in Hebrew (F1 49% to 97%), Arabic (69% to 98%) and organisations (OFAC: 73% to 87%). The weakest cases are
+Western names in Chinese characters (88%) and translated organisation names. `namematch notes` has the full table and method.
+
+The bundled samples are easier or known to the matcher, so expect lower figures on your own data:
+
 | Bundled set | Pairs | Precision | Recall | F1 |
 |---|---|---|---|---|
-| synthetic, seed 42 | 928 | 94.5% | 98.8% | 96.6% |
+| synthetic, seed 42 | 928 | 94.5% | 99.0% | 96.7% |
 | tamga sample (Cyrillic, Central Asia) | 600 | 97.9% | 97.9% | 97.9% |
-| Wikidata sample (15 language groups) | 1,969 | 94.7% | 93.4% | 94.0% |
+| Wikidata sample (15 language groups) | 1,969 | 94.4% | 93.8% | 94.1% |
 
-These figures are optimistic: the synthetic set is made from the matcher's own tables, the rules were developed while looking
-at tamga pairs, and the bundled dictionaries contain some of the Wikidata names. Measure on your own pairs before relying on it.
-
-A comparison takes about 2 ms, and the data files load in under half a second on first use. `screen` scores only names that
-share a phonetic key with the query. In tests it lost few real matches; most of what it skips shares only an initial with
-the query. `--brute-force` scores everything.
-
-Scores equal those of the HTML app except where the app had errors; `namematch notes` lists them.
+A comparison takes about 3 ms, and the data files load in under half a second on first use. `screen` scores only names that
+share a phonetic key with the query; `--brute-force` scores everything.
 
 ## Tests
 
     python -m unittest
 
-The tests include 800 pairs scored by the original app.
+The tests include 800 pairs decided by the original app. `tools/` contains the scripts that build the learned data.
 
 ## Data and licences
 
@@ -118,10 +126,10 @@ The files in `namematch/data` are derived from these sources and stay under thei
 
 | Source | Used for | Licence |
 |---|---|---|
-| [rigour](https://github.com/opensanctions/rigour) (from Wikidata) | name reference pack, legal forms | MIT |
+| [rigour](https://github.com/opensanctions/rigour) (from Wikidata) | name reference pack, legal forms, organisation words | MIT |
 | [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) (EDRDG) | Japanese name readings | CC BY-SA 4.0 |
 | [Unihan](https://www.unicode.org/reports/tr38/) | Han readings | Unicode licence |
-| [Wikidata](https://www.wikidata.org) labels | foreign names in Han, katakana, Hangul; test sample | CC0 |
-| [tamga-benchmark](https://github.com/alibek-git/tamga-benchmark) | test sample | CC BY 4.0 |
+| [Wikidata](https://www.wikidata.org) labels | names in Arabic, Hebrew, Cyrillic, Han, katakana, Hangul, partly through [NETransliteration](https://github.com/steveash/NETransliteration-COLING2018); test sample | CC0 |
+| [tamga-benchmark](https://github.com/alibek-git/tamga-benchmark) | test sample; Wikidata snapshot (CC0) for Cyrillic | CC BY 4.0 |
 | [double-metaphone](https://github.com/words/double-metaphone) | algorithm | MIT |
 | [nicknames](https://github.com/carltonnorthern/nicknames), [pypinyin](https://github.com/mozillazg/python-pinyin), [ToJyutping](https://github.com/CanCLID/ToJyutping), [OpenCC](https://github.com/BYVoid/OpenCC), [anyascii](https://github.com/anyascii/anyascii) | nicknames, Han readings, character folding, transliteration | see the projects |

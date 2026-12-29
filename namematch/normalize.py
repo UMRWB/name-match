@@ -5,7 +5,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import tables
+from . import epithets, tables
 from .scripts import MAJOR, SCRIPT, primary_script, script_counts, strip_marks
 
 #: No real name is longer; the limit keeps the cost of garbage input bounded.
@@ -13,6 +13,7 @@ MAX_TOKENS = 64
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 _BRACKETS = re.compile("[(\\[{（【「『\"“«][^)\\]}）】」』\"”»]*[)\\]}）】」』\"”»]")
 _PARTICLES = re.compile(r"\b(?:a/l|a/p|s/o|d/o|bin|binti|bte|bt)\b", re.I)
+_FILIATION = re.compile(r"([^\W\d_]{3,})\s+(?:bin|ibn|ben|bint|binti|بن|ابن|بنت)\s+([^\W\d_]{3,})", re.I)
 _TITLE = re.compile(
     r"^(?:(?:mr|mrs|ms|miss|mx|dr|prof|professor|sir|dame|madam|mdm|madame|mme|mlle|monsieur|herr|frau|senor|se[nñ]ora|"
     r"datuk|dato|datin|tan sri|puan sri|toh puan|tun|tengku|tunku|encik|cik|puan|haji|hajjah|hajah|hj|hjh|ustaz|ustazah|"
@@ -24,6 +25,8 @@ _HAN_TITLE = re.compile("(先生|女士|小姐|博士|教授|老师|老師|医�
 _ARABIC_TITLE = re.compile(r"^(السيد|السيدة|الدكتور|الدكتورة|الشيخ|الأستاذ|الاستاذ)\s+")
 _APOSTROPHES = re.compile("[’‘`´']")
 _DOTS = re.compile("[·・•‧]")
+_DIGIT_IN_WORD = re.compile(r"(?<=[A-Za-z])[013459](?=[A-Za-z])")           # Sech1n; not "wei2" or "3rd"
+_DIGIT_LETTERS = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "9": "g"}
 _TONE_DIGIT = re.compile(r"^[a-z]+[1-5]$")
 
 _ARABIC_MARKS = re.compile("[\u064b-\u065f\u0670\u0640\u06d6-\u06ed]")
@@ -53,6 +56,10 @@ class Normalized:
     titles: list = field(default_factory=list)
     aliases: list = field(default_factory=list)
     notes: list = field(default_factory=list)
+    filiation: tuple = ()           # ("ahmad", "hasan") for Ahmad bin Hasan
+    number: int = 0                 # regnal or generational number: Henry IV, 4세, Junior
+    number_certain: bool = False    # False: "I" or "V" that may be an initial
+    reduced: str = ""               # the name without titles and epithets, when it has any
 
     @property
     def mixed(self):
@@ -78,7 +85,7 @@ def fold_text(text):
     return unicodedata.normalize("NFC", "".join(fold_marks(ch, SCRIPT[ch]) for ch in text))
 
 
-def _repair_homoglyphs(s, notes):
+def mend_homoglyphs(s, notes):
     """Rewrite tokens that mix look-alike letters of two scripts in their dominant script."""
     if not _LATIN_LETTER.search(s) or not (_CYRILLIC_LETTER.search(s) or _GREEK_LETTER.search(s)):
         return s
@@ -117,7 +124,7 @@ def _drop_genitive_no(s):
     return "".join(words)
 
 
-def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True):
+def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, use_epithets=True):
     """Clean a raw name and split it into lower-case tokens."""
     raw = "" if raw is None else str(raw)
     notes, aliases, titles = [], [], []
@@ -130,10 +137,28 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True):
             aliases.append(alias)
         return " "
     s = _BRACKETS.sub(take_alias, s)
+    filiation = _FILIATION.search(s)
     if drop_particles:
         s = _drop_genitive_no(_PARTICLES.sub(" ", s))
     if repair_homoglyphs:
-        s = _repair_homoglyphs(s, notes)
+        s = mend_homoglyphs(s, notes)
+
+    number, certain, reduced = None, False, ""
+    if use_epithets:
+        s, tail = epithets.take_noble_tail(s)
+        if tail:
+            titles.append(tail)
+        rest, number, certain = epithets.take_number(s.strip())
+        if number:
+            notes.append(f"regnal or generational number {number}" + ("" if certain else " (or an initial)"))
+        reduced = epithets.without_epithets(rest) or (rest if number and not certain else "")
+        if certain:
+            s = rest
+
+    if repair_homoglyphs and _DIGIT_IN_WORD.search(s):
+        fixed = _DIGIT_IN_WORD.sub(lambda m: _DIGIT_LETTERS[m.group()], s)
+        notes.append(f"digits used as letters: {s.strip()} → {fixed.strip()}")
+        s = fixed
 
     if re.search("[İıŞşĞğ]", s):
         s = s.replace("İ", "i").replace("I", "ı")
@@ -175,4 +200,6 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True):
         tokens = [t for t in tokens if t != "·"]
     if order not in ("family-first", "given-first"):
         order = "comma" if family_size else "auto"
-    return Normalized(raw, nfkc, " ".join(tokens), tokens, counts, primary, order, family_size, titles, aliases, notes)
+    return Normalized(raw, nfkc, " ".join(tokens), tokens, counts, primary, order, family_size, titles, aliases, notes,
+                      number=number or 0, number_certain=certain, reduced=reduced,
+                      filiation=tuple(fold_text(w.lower()) for w in filiation.groups()) if filiation else ())
