@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "namematch"
+description = "Cross-script matching of personal and organisation names, standard library only"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+dynamic = ["version"]
+
+[project.scripts]
+namematch = "namematch.cli:main"
+
+[tool.setuptools]
+packages = ["namematch", "namematch.data"]
+
+[tool.setuptools.dynamic]
+version = { attr = "namematch.__version__" }
+
+[tool.setuptools.package-data]
+"namematch.data" = ["*.gz", "*.md"]

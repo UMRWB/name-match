@@ -1,0 +1,178 @@
+"""Stage 1: Unicode normalisation, title removal, script detection and tokenisation."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+from . import tables
+from .scripts import MAJOR, SCRIPT, primary_script, script_counts, strip_marks
+
+#: No real name is longer; the limit keeps the cost of garbage input bounded.
+MAX_TOKENS = 64
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
+_BRACKETS = re.compile("[(\\[{（【「『\"“«][^)\\]}）】」』\"”»]*[)\\]}）】」』\"”»]")
+_PARTICLES = re.compile(r"\b(?:a/l|a/p|s/o|d/o|bin|binti|bte|bt)\b", re.I)
+_TITLE = re.compile(
+    r"^(?:(?:mr|mrs|ms|miss|mx|dr|prof|professor|sir|dame|madam|mdm|madame|mme|mlle|monsieur|herr|frau|senor|se[nñ]ora|"
+    r"datuk|dato|datin|tan sri|puan sri|toh puan|tun|tengku|tunku|encik|cik|puan|haji|hajjah|hajah|hj|hjh|ustaz|ustazah|"
+    r"rev|reverend|sheikh|shaikh|sheik|sayyid|the hon|hon|judge|capt|captain|col|gen|lt|sgt|rt|emperor|empress|tenn[oō])"
+    r"\b\.?\s*)+", re.I)
+_SHEIKH = re.compile(r"^(sheikh|shaikh|sheik)\.?$", re.I)
+_SUFFIX = re.compile(r"(?:\s+|,\s*)(?:jr|sr|ii|iii|iv|phd|md|esq|dds|mba|cpa)\.?$", re.I)
+_HAN_TITLE = re.compile("(先生|女士|小姐|博士|教授|老师|老師|医生|醫生|经理|經理|太太|同志|天皇|内親王|親王|皇女|上皇|法皇)$")
+_ARABIC_TITLE = re.compile(r"^(السيد|السيدة|الدكتور|الدكتورة|الشيخ|الأستاذ|الاستاذ)\s+")
+_APOSTROPHES = re.compile("[’‘`´']")
+_DOTS = re.compile("[·・•‧]")
+_TONE_DIGIT = re.compile(r"^[a-z]+[1-5]$")
+
+_ARABIC_MARKS = re.compile("[\u064b-\u065f\u0670\u0640\u06d6-\u06ed]")
+_ARABIC_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ی": "ي", "ة": "ه", "ک": "ك", "ڤ": "ف",
+                              "پ": "ب", "چ": "ج", "گ": "ك"})
+
+_CYRILLIC_TO_LATIN = {}
+for _latin, _cyr in tables.LATIN_TO_CYRILLIC.items():
+    _CYRILLIC_TO_LATIN.setdefault(_cyr, _latin)
+_LATIN_LETTER = re.compile("[A-Za-z]")
+_CYRILLIC_LETTER = re.compile("[\u0400-\u04ff]")
+_GREEK_LETTER = re.compile("[\u0370-\u03ff]")
+_LATIN_EDGE = re.compile("[a-zA-Z\u0100-\u017f]")
+
+
+@dataclass
+class Normalized:
+    """Result of stage 1."""
+    raw: str
+    nfkc: str
+    clean: str
+    tokens: list
+    counts: dict                    # script -> number of letters
+    primary: str                    # dominant script
+    order: str                      # family-first, given-first, comma or auto
+    family_size: int = 0            # number of tokens before the comma in "Family, Given"
+    titles: list = field(default_factory=list)
+    aliases: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+
+    @property
+    def mixed(self):
+        return len(self.counts) > 1
+
+
+def fold_marks(ch, script):
+    """Script-aware removal of diacritics from one character."""
+    if "\u0300" <= ch <= "\u036f":             # stress marks that have no composed form: Ива́нов
+        return ""
+    if _ARABIC_MARKS.match(ch):                # vowel signs and tatweel
+        return ""
+    if script in ("Latin", "Greek"):
+        return strip_marks(ch)
+    if script == "Arabic":
+        return ch.translate(_ARABIC_FOLD)
+    if script == "Hebrew":
+        return "" if "\u0591" <= ch <= "\u05c7" else ch
+    return ch
+
+
+def fold_text(text):
+    return unicodedata.normalize("NFC", "".join(fold_marks(ch, SCRIPT[ch]) for ch in text))
+
+
+def _repair_homoglyphs(s, notes):
+    """Rewrite tokens that mix look-alike letters of two scripts in their dominant script."""
+    if not _LATIN_LETTER.search(s) or not (_CYRILLIC_LETTER.search(s) or _GREEK_LETTER.search(s)):
+        return s
+    changed = []
+    l2c, c2l, g2l = tables.LATIN_TO_CYRILLIC, _CYRILLIC_TO_LATIN, tables.GREEK_TO_LATIN
+
+    def repair(m):
+        token = m.group()
+        counts = {"Cyrillic": len(_CYRILLIC_LETTER.findall(token)), "Latin": len(_LATIN_LETTER.findall(token)),
+                  "Greek": len(_GREEK_LETTER.findall(token))}
+        if sum(n > 0 for n in counts.values()) < 2:
+            return token
+        dominant = max(counts, key=counts.get)      # a tie goes to Cyrillic, then Latin
+        if dominant == "Cyrillic":
+            out = "".join(l2c.get(ch) or l2c.get(g2l.get(ch, ""), ch) for ch in token)
+        elif dominant == "Latin":
+            out = "".join(c2l.get(ch) or g2l.get(ch, ch) for ch in token)
+        else:
+            out = token
+        if out != token:
+            changed.append(f"{token} → {out}")
+        return out
+
+    s = re.sub(r"\S+", repair, s)
+    if changed:
+        notes.append("homoglyph repair (mixed-script look-alikes): " + ", ".join(changed))
+    return s
+
+
+def _drop_genitive_no(s):
+    """Japanese genitive particle between Latin words: Taira no Kiyomori = 平清盛."""
+    words = re.split(r"(\s+)", s)
+    for i in range(2, len(words) - 2, 2):
+        if words[i].lower() == "no" and _LATIN_EDGE.match(words[i - 2][-1:]) and _LATIN_EDGE.match(words[i + 2][:1]):
+            words[i] = " "
+    return "".join(words)
+
+
+def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True):
+    """Clean a raw name and split it into lower-case tokens."""
+    raw = "" if raw is None else str(raw)
+    notes, aliases, titles = [], [], []
+    nfkc = unicodedata.normalize("NFKC", raw)
+    s = _INVISIBLE.sub("", nfkc)
+
+    def take_alias(m):
+        alias = m.group()[1:-1].strip()
+        if alias:
+            aliases.append(alias)
+        return " "
+    s = _BRACKETS.sub(take_alias, s)
+    if drop_particles:
+        s = _drop_genitive_no(_PARTICLES.sub(" ", s))
+    if repair_homoglyphs:
+        s = _repair_homoglyphs(s, notes)
+
+    if re.search("[İıŞşĞğ]", s):
+        s = s.replace("İ", "i").replace("I", "ı")
+        notes.append("locale-aware lowercase (tr)")
+    s = s.lower().strip()
+
+    def take_title(m):
+        titles.append(m.group().strip())
+        return ""
+    stripped = _TITLE.sub(take_title, s)
+    # "Sheikh Hasina": when Sheikh is the only honorific and one token would be left, it is part of the name.
+    if len(titles) == 1 and _SHEIKH.match(titles[0]) and len(stripped.split()) == 1:
+        titles.clear()
+        stripped = s
+    if not stripped:                            # "Tun Tun": the whole name looks like honorifics
+        titles.clear()
+        stripped = s
+    s = _ARABIC_TITLE.sub(take_title, stripped)
+    while _SUFFIX.search(s):                    # "John Smith, MBA, PhD"
+        s = _SUFFIX.sub(take_title, s)
+    if _HAN_TITLE.sub("", s):
+        s = _HAN_TITLE.sub(take_title, s)
+
+    s = _APOSTROPHES.sub("", fold_text(s))              # o'brien -> obrien, ch'en -> chen
+    s = _DOTS.sub(" · ", s)                             # separator of foreign names written in Han / kana
+    s = "".join(ch if MAJOR[ch] in "LMN" or ch == "·" else " , " if ch == "," else " " for ch in s)
+    words = s.split()
+    family_size = words.index(",") if "," in words else 0
+    tokens = [t[:-1] if _TONE_DIGIT.match(t) else t for t in words if t != ","]
+    if family_size >= len(tokens):              # nothing after the comma
+        family_size = 0
+    if len(tokens) > MAX_TOKENS:
+        notes.append(f"only the first {MAX_TOKENS} of {len(tokens)} words are used")
+        tokens = tokens[:MAX_TOKENS]
+        family_size = min(family_size, MAX_TOKENS - 1)
+    counts = script_counts("".join(tokens))
+    primary = primary_script(counts)
+    if primary != "Han":
+        tokens = [t for t in tokens if t != "·"]
+    if order not in ("family-first", "given-first"):
+        order = "comma" if family_size else "auto"
+    return Normalized(raw, nfkc, " ".join(tokens), tokens, counts, primary, order, family_size, titles, aliases, notes)
