@@ -49,3 +49,5 @@ the dictionary; for the bundled file the dictionary was made again from all name
 `train_variants.py words` learns which spelling changes make a variant of a Latin name, from pairs of words marked by people; `names` then learns
 how to weigh the words of a whole name, from pairs with words that were not in the first step. For the bundled file the first step was
 repeated with all words afterwards. The pairs are from [Names](https://github.com/tfmorris/Names) (Apache 2.0). Each step takes a few minutes.
+
+`stress.py` does not build anything: it repeats the stress test in the main README with a list of names of your own.
