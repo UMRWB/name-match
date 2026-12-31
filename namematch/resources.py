@@ -12,33 +12,43 @@ from functools import lru_cache
 from importlib import resources as _res
 
 
-def _read(name):
+def run_trees(model, values):
+    """Sum of small decision trees; model: (start, trees), node: [feature, threshold, left, right], leaf: number."""
+    total, trees = model
+    for node in trees:
+        while type(node) is list:
+            node = node[2] if values[node[0]] <= node[1] else node[3]
+        total += node
+    return total
+
+
+def read_data(name):
     return gzip.decompress((_res.files("namematch") / "data" / (name + ".gz")).read_bytes()).decode("utf-8")
 
 
 @lru_cache(maxsize=None)
 def core():
     """Pinyin / Jyutping tables, surnames, nicknames, lexicon, legal forms ..."""
-    return json.loads(_read("core.json"))
+    return json.loads(read_data("core.json"))
 
 
 @lru_cache(maxsize=None)
 def organisation_data():
     """Legal forms with their class, and organisation words with their meaning (rigour, MIT)."""
-    return json.loads(_read("organisations.json"))
+    return json.loads(read_data("organisations.json"))
 
 
 @lru_cache(maxsize=None)
 def samples():
     """Evaluation samples, generator pools and examples."""
-    return json.loads(_read("samples.json"))
+    return json.loads(read_data("samples.json"))
 
 
 class NamePack:
     """157k name classes (560k spellings): two spellings are equivalent when they share a class."""
 
     def __init__(self):
-        keys, _, ids = _read("names.txt").partition("\n\n")
+        keys, _, ids = read_data("names.txt").partition("\n\n")
         self._ids = dict(zip(keys.split("\n"), ids.split("\n")))
         self.spellings = len(self._ids)
 
@@ -59,7 +69,7 @@ class CjkPack:
     def __init__(self):
         self.surnames, self.given, self._chars, self._nanori = {}, {}, {}, {"S": {}, "G": {}}
         target = None
-        for line in _read("cjk.txt").split("\n"):
+        for line in read_data("cjk.txt").split("\n"):
             if len(line) == 2 and line[0] == "@":
                 target = {"S": self.surnames, "G": self.given, "C": self._chars,
                           "N": self._nanori["G"], "R": self._nanori["S"]}.get(line[1])
@@ -132,7 +142,7 @@ class ForeignPack:
 
     def __init__(self):
         self._sections, current = {}, None
-        for line in _read("foreign.txt").split("\n"):
+        for line in read_data("foreign.txt").split("\n"):
             if line[:1] == "@":
                 current = self._sections[line[1:]] = {}
             else:

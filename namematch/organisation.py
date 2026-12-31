@@ -178,13 +178,22 @@ def _roman(word):
     return translit_word(word) or word
 
 
+#: legal forms that are also syllables of names (Ong Teng Cheong, Ngo Dinh Diem, Chan Chun-pao, Yoon Doo-joon)
+_ALSO_NAMES = frozenset("ong ngo nao pao sha sau doo zao vos tov sas sia gug fie gag kor sad amba".split())
+
+
+def _in_capitals(form, original):
+    """True for PAO in "PAO Rosneft", not for "Pao" or for a text written in capitals throughout."""
+    return original.upper() != original and form.upper() in re.findall(r"\w+", original)
+
+
 def looks_like_organisation(original):
     """2 for a legal form, 1 for a word with an organisation meaning (which may also be a surname: Robert Plant), else 0."""
     joined = _cut_unspaced(words_of(original))
-    forms = strip_legal_forms(joined)[1]
+    forms = [f for f in strip_legal_forms(joined)[1] if f not in _ALSO_NAMES or _in_capitals(f, original)]
     if any(len(f) >= 3 or " " in f for f in forms):
         return 2
-    return int(any(len(w) > 1 and _vocabulary()[2].get(w) in _STRONG for w in joined))
+    return int(any(len(w) > 1 and (w not in _ALSO_NAMES or _in_capitals(w, original)) and _vocabulary()[2].get(w) in _STRONG for w in joined))
 
 
 _STRONG = frozenset("""co org corp ngo business holding concern consortium agency fund institute fdn industry enterprise

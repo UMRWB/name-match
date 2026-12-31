@@ -1,7 +1,8 @@
 # namematch
 
 Decides whether two names belong to the same person or organisation, across scripts and spelling systems:
-陈大文 = Chan Tai Man, Сергей Иванов = Sergei Ivanov, محمد علي = Mohammed Ali, 乔治布什 = George Bush.
+陈大文 = Chan Tai Man, Сергей Иванов = Sergei Ivanov, محمد علي = Mohammed Ali, 乔治布什 = George Bush,
+บารัก โอบามา = Barack Obama, Τζορτζ Μπους = জর্জ বুশ, Džordžs Klūnijs = George Clooney.
 
 It started as a Python port of the NameMatch HTML app and has since become more accurate. It uses only the Python standard library (3.9 or later), works offline, and
 can be used from the command line or as a library.
@@ -96,22 +97,78 @@ during development:
 
 | | Port of the original app | Now |
 |---|---|---|
-| Wrong decisions | 2,222 (10.9%) | 977 (4.8%) |
-| Precision | 97.7% | 97.8% |
-| Recall | 78.3% | 91.7% |
+| Wrong decisions | 2,222 (10.9%) | 787 (3.9%) |
+| Precision | 97.7% | 98.1% |
+| Recall | 78.3% | 93.4% |
 
-The largest gains are in Hebrew (F1 49% to 97%), Arabic (69% to 98%) and organisations (OFAC: 73% to 87%). The weakest cases are
-Western names in Chinese characters (88%) and translated organisation names. `namematch notes` has the full table and method.
+The largest gains are in Hebrew (F1 49% to 98%), Arabic (69% to 98%) and organisations (OFAC: 73% to 87%). The weakest cases are
+translated organisation names and Chinese names in dialect spelling (below). `namematch notes` has the full table and method.
+
+Names of people in 66 languages, against English and against each other, were measured on 67,808 further held-out pairs from Wikidata.
+Half of them are different people, most of those with the same surname, first name or a surname that sounds similar:
+
+| Held-out names | Pairs | Wrong in 1.2 | Wrong now | F1 in 1.2 | F1 now |
+|---|---|---|---|---|---|
+| Other scripts against Latin (Greek, Thai, Hindi, Georgian, Arabic, Korean …) | 24,226 | 3,253 | 1,036 | 84.6% | 95.6% |
+| Foreign Latin alphabets against English (Latvian, Vietnamese, Turkish …) | 14,400 | 2,038 | 1,070 | 83.6% | 92.0% |
+| Two scripts that are not Latin (Russian and Arabic, Chinese and Thai …) | 29,182 | 4,088 | 1,299 | 83.8% | 95.4% |
+| **all** | 67,808 | 9,379 | 3,405 | 84.1% | 94.7% |
+
+Precision is 99.4%, recall 90.5%. The weakest languages are Burmese and Latin (84%), Vietnamese (86%), Esperanto (87%) and Welsh (88%).
+Many of the missed pairs share no word: stage names, married names, translated titles, wrong labels.
+
+English and other Western surnames were measured on 13,302 held-out pairs with one word exchanged. The first and third group are spellings that
+users of Ancestry.com marked as the same name or as another one. The common names are pairs that look alike: Reid and Reed, Parker and Barker.
+
+| One word differs | Pairs | Wrong in 1.4 | Wrong now | False matches |
+|---|---|---|---|---|
+| Surnames, marked by people (Hiatt = Hyatt, but not Conn = Conner) | 5,000 | 1,385 | 838 | 1,050 → 605 |
+| Common surnames that look alike | 2,049 | 559 | 172 | 522 → 85 |
+| Given names, marked by people | 3,983 | 669 | 480 | 233 → 223 |
+| Common given names that look alike | 270 | 34 | 16 | 32 → 14 |
+| Another surname or given name | 2,000 | 9 | 7 | 9 → 7 |
+| **all** | 13,302 | 2,656 | 1,513 | 1,846 → 934 |
+
+F1 rose from 77.1% to 86.2%. These figures are for a version trained without the test pairs; the file that ships was trained again on all pairs.
+Two spellings of a common surname that are not in the list now go to review more often: 65% match and 24% go to review, before 85% matched.
+
+Arabic names were also measured on a harder set of their own: 10,956 held-out pairs. In the last group every word of a name was replaced
+by another spelling of it, and in half of the pairs one word was exchanged for another Arabic name, often one with the same consonants
+(Hussein and Hassan, Omar and Amr).
+
+| Arabic names | Pairs | Wrong in 1.3 | Wrong now | F1 in 1.3 | F1 now | False matches |
+|---|---|---|---|---|---|---|
+| English against other Latin spellings (Khalid = Chalid), namesakes | 2,956 | 326 | 268 | 87.7% | 90.0% | 16 → 4 |
+| Latin against Arabic letters | 4,000 | 124 | 88 | 96.9% | 97.8% | 32 → 9 |
+| Respelled word by word (Abdelrahman El-Sayed = Abd al-Rahman al-Sayyid) | 4,000 | 848 | 309 | 80.7% | 92.4% | 544 → 123 |
+| **all** | 10,956 | 1,298 | 665 | 88.2% | 93.8% | 592 → 136 |
+
+Spellings that stand for two names (Hamid is حميد or حامد) go to review. Many of the pairs that are still missed are other names of the
+person: a title, a nickname, a father's name that only one side has.
+
+Chinese names were also measured on a harder set of their own: 10,000 held-out pairs, half of them different people, many of
+those with the same surname or first name.
+
+| Chinese against Latin names | Pairs | F1 in 1.1 | F1 now |
+|---|---|---|---|
+| Western names in Chinese characters (威廉·格萊斯頓) | 5,999 | 89.5% | 94.5% |
+| Hong Kong, Taiwan, Singapore, Korea, Japan, Vietnam and other short names | 3,312 | 71.1% | 80.7% |
+| Pinyin | 476 | 98.4% | 99.9% |
+| all: wrong decisions | 10,000 | 1,313 | 826 |
+
+An English first name with a Chinese surname (Sandy Lam = 林憶蓮) is deliberately no match: the names share only the surname,
+and every other Lam would match as well.
 
 The bundled samples are easier or known to the matcher, so expect lower figures on your own data:
 
 | Bundled set | Pairs | Precision | Recall | F1 |
 |---|---|---|---|---|
-| synthetic, seed 42 | 928 | 94.5% | 99.0% | 96.7% |
-| tamga sample (Cyrillic, Central Asia) | 600 | 97.9% | 97.9% | 97.9% |
-| Wikidata sample (15 language groups) | 1,969 | 94.4% | 93.8% | 94.1% |
+| synthetic, seed 42 | 928 | 97.1% | 99.0% | 98.0% |
+| tamga sample (Cyrillic, Central Asia) | 600 | 97.5% | 98.3% | 97.9% |
+| Wikidata sample (15 language groups) | 1,969 | 96.7% | 96.7% | 96.7% |
 
-A comparison takes about 3 ms, and the data files load in under half a second on first use. `screen` scores only names that
+A comparison of two new names takes 6 to 7 ms, one name against many about 2 ms each, and the data files load in under a second on
+first use. `screen` scores only names that
 share a phonetic key with the query; `--brute-force` scores everything.
 
 ## Tests
@@ -130,6 +187,10 @@ The files in `namematch/data` are derived from these sources and stay under thei
 | [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) (EDRDG) | Japanese name readings | CC BY-SA 4.0 |
 | [Unihan](https://www.unicode.org/reports/tr38/) | Han readings | Unicode licence |
 | [Wikidata](https://www.wikidata.org) labels | names in Arabic, Hebrew, Cyrillic, Han, katakana, Hangul, partly through [NETransliteration](https://github.com/steveash/NETransliteration-COLING2018); test sample | CC0 |
+| [ParaNames](https://github.com/bltlab/paranames) (Sälevä and Lignos, LREC-COLING 2024; from Wikidata) | spelling of names in 25 scripts and in foreign Latin alphabets, Latin spellings of Arabic names | data CC0, code MIT |
+| [Names](https://github.com/tfmorris/Names) (copy of DallanQ/Names) | surname and given-name pairs marked by users of Ancestry.com, frequent names | Apache 2.0 |
+| [WeRelate](https://www.werelate.org) variant names, through [Names](https://github.com/tfmorris/Names) and [nama](https://github.com/rootsdev/nama) | part of the list of known variants | CC BY-SA |
+| [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), © Carnegie Mellon University | which surnames sound alike | BSD, notice in `namematch notes` |
 | [tamga-benchmark](https://github.com/alibek-git/tamga-benchmark) | test sample; Wikidata snapshot (CC0) for Cyrillic | CC BY 4.0 |
 | [double-metaphone](https://github.com/words/double-metaphone) | algorithm | MIT |
 | [nicknames](https://github.com/carltonnorthern/nicknames), [pypinyin](https://github.com/mozillazg/python-pinyin), [ToJyutping](https://github.com/CanCLID/ToJyutping), [OpenCC](https://github.com/BYVoid/OpenCC), [anyascii](https://github.com/anyascii/anyascii) | nicknames, Han readings, character folding, transliteration | see the projects |

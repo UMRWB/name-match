@@ -5,7 +5,248 @@ port itself. The third part is the app's own build log: what each stage does, wh
 Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
 not measured again. "This app", "the page" and "browser" there refer to the HTML app.
 
+## Spelling variants of Western names (version 1.5)
+
+Schneider and Snyder scored 0.55 and Koch and Cook 0.47, but Parker and Barker 0.96 and Hill and Hall 0.94. Of the surname pairs that people had
+marked as different names, 42% matched. Similar letters are not the point: it matters which letters differ, and whether both names are common.
+
+- **Learned spelling changes** (`variants.json.gz`, `tools/train_variants.py`). The places where two words differ, with their neighbours (sch > s
+  before n, ei > y between consonants, c > k at the start), have weights learned from 55,700 surname and 49,100 given-name pairs which users
+  of Ancestry.com marked as the same name or as another one.
+- **How common both names are.** Two frequent names that look alike are mostly two names (Dixon, Nixon); a rare spelling next to a frequent one is
+  mostly a variant or a slip. The first version learned that too well and rejected Reid = Reed, because the training pairs held no common variants.
+  So all look-alikes among the 5,000 most frequent surnames were added, marked by pronunciation and by lists of genealogists.
+- **A list of known variants**: 5,630 pairs of frequent names that sound the same in the CMU dictionary, or almost, and are listed
+  by genealogists. Where people had judged such pairs, 99% of those that sound alike were marked as the same. It adds evidence and does not force a match.
+  Searching a list also looks under the known variants of each word; before, John Schneider was not even compared with John Snyder in a list of 60,000 people.
+- **Whole names** are weighed with 24 figures per pair. A shared first name never lifts two surnames that have nothing in common, and two names
+  that are spelled differently throughout but fit (John Glenn = Con Qlenn, Azerbaijani) keep the score of the general model.
+- **When it applies:** Latin letters without marks, or those of German, French, Spanish and Scandinavian names; at least two words on each side.
+  Arabic names keep their own model; Pinyin, Vietnamese, Turkish and Polish spelling stays with the general one.
+
+`use_variant_model` switches the model off.
+
+Held-out result (13,302 pairs with one word exchanged and the rest the same; threshold 0.85; the split is by the first
+word of each pair, so its second word can occur in other training pairs; measured twice, before and after the last corrections, with the same total):
+
+| One word differs | Pairs | Wrong in 1.4 | Wrong now | False matches | Missed |
+|---|---|---|---|---|---|
+| Surnames, marked by people | 5,000 | 1,385 | 838 | 1,050 → 605 | 335 → 233 |
+| Common surnames that look alike | 2,049 | 559 | 172 | 522 → 85 | 37 → 87 |
+| Given names, marked by people | 3,983 | 669 | 480 | 233 → 223 | 436 → 257 |
+| Common given names that look alike | 270 | 34 | 16 | 32 → 14 | 2 → 2 |
+| Another surname or given name | 2,000 | 9 | 7 | 9 → 7 | 0 |
+| **all** | 13,302 | 2,656 | 1,513 | 1,846 → 934 | 810 → 579 |
+
+Latin names in the older held-out sets and in those of version 1.3 (17,036 pairs): 1,322 → 1,269 wrong. All general sets (67,808 pairs): 3,405 → 3,353. Older sets (20,313): 787 → 781. Arabic (10,956): 665 → 662.
+
+**Read these numbers with care.** They were measured without the test pairs in the list of known variants; the bundled file was made again from all pairs.
+The marks are those of genealogists, who look for misread and misheard names as well (Kelly = Call), so a part of the "same" pairs is not a
+spelling variant, and some "different" ones are (Mackie, McKie). The common look-alikes were marked by rules, not by people, apart from those in the Ancestry data.
+
+**What it costs, and what is left**
+
+- Of the variants of common surnames that are not in the list 65% match and 24% go to review; before 85% matched, together with 29% of the different names.
+- Names that genealogists disagree about go to review: Johnson and Johnston, Miller and Mueller, Meyer and Myers.
+- Some look-alikes still match, because people often marked them as the same: Clark and Clerk, Stewart and Steward, Meyer and Mayor.
+- Sean = Shawn goes to review: they sound alike, but the letters say little and both are common.
+- Names whose spelling hides the sound (Featherstonehaugh = Fanshaw) are not found.
+- Some companies that are not recognised as such (Sigma Group, Cigna Group) match more easily: 28 instead of 22 of the 268 pairs of that set.
+
+**Data.** [Names](https://github.com/tfmorris/Names) (Apache 2.0), a copy of DallanQ/Names, with the pairs marked by users of Ancestry.com and lists of frequent
+names. Variants confirmed at [WeRelate](https://www.werelate.org) (CC BY-SA), through the same project and [nama](https://github.com/rootsdev/nama).
+Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), of which only the list of names that sound alike is bundled:
+
+    Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+       The contents of this file are deemed to be source code.
+
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in
+       the documentation and/or other materials provided with the
+       distribution.
+
+    This work was supported in part by funding from the Defense Advanced
+    Research Projects Agency, the Office of Naval Research and the National
+    Science Foundation of the United States of America, and by member
+    companies of the Carnegie Mellon Sphinx Speech Consortium. We acknowledge
+    the contributions of many volunteers to the expansion and improvement of
+    this dictionary.
+
+    THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND
+    ANY EXPRESSED OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+    THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+    PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL CARNEGIE MELLON UNIVERSITY
+    NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+    LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## Arabic names in Latin letters (version 1.4)
+
+Hussein, Husayn, Hossain and Hüseyin are one Arabic word, Hassan is another. The letters alone hardly show that, so up to 1.3 a respelled
+name often fell short and a name with the same consonants often matched.
+
+- **A dictionary in both directions** (`arabic.txt.gz`, `tools/train_arabic.py`): which Arabic words a Latin spelling stands for, with
+  probabilities: 12,700 words, 24,800 spellings. Two spellings agree when they stand for the same word. Rare spellings borrow from close ones
+  (Ruqayyah, Ruqaya), regional letters are exchanged (Cherif, Sherif; Djamal, Gamal), and unknown ones are read by the letter model of 1.3.
+- **Names are divided into units** first: Abd al-Rahman, Abdel Rahman and Abdurrahman are one, and so are Nour el-Din and Noureddine, Abu Bakr
+  and Aboubakr. Articles, bin, ibn, ben and ould are left out. German, Hungarian, Turkish, Azerbaijani … letters are read as what they stand for.
+- **Weighing the evidence** (`arabic_trees.json.gz`, `tools/fit_arabic.py`): 34 figures per pair, among them the scores of the rules and of
+  the general model, combined by 300 small trees. For spellings that the dictionary lacks the general model keeps a fifth of the vote.
+- **When it applies:** both names are of Arabic origin (at least 0.4 on a scale of 0 to 1, from how much more frequent the words are
+  among Arabic names), at least one is in Latin letters, there are no initials, and it is not one word against several. Two names in Arabic letters
+  are compared as before. Caps for numbers and exchanged fathers and sons still apply; the cap for "each name has a word the other
+  lacks" does not, because it held Yahya and Yehia at 0.80.
+
+`use_arabic_model` switches the model off.
+
+**Data.** ParaNames, with the same division of the people as in version 1.3: the dictionary from 70%, the weights from 14%, 8% for development, 8% for the
+test. Names of all evaluation sets were left out. The groups are: the same person in another Latin language; Latin against Arabic letters; and
+names in which every word was respelled as other people with the same Arabic word spell it. The other people are a mix of shared
+words and of names with one word exchanged, often for one with the same consonants. The respelled group is therefore partly
+artificial, and a few of its "different" pairs are really the same name (Ezz al-Din, Izz al-Din).
+
+Held-out result (10,956 pairs, only totals were looked at, twice after the baseline; threshold 0.85):
+
+| Held-out names | Pairs | Wrong in 1.3 | Wrong now | F1 in 1.3 | F1 now | False matches | Missed |
+|---|---|---|---|---|---|---|---|
+| English against other Latin spellings | 2,944 | 326 | 268 | 87.7% | 90.0% | 16 → 4 | 310 → 264 |
+| People with the same name | 12 | 0 | 0 | 100% | 100% | 0 | 0 |
+| Latin against Arabic letters | 4,000 | 124 | 88 | 96.9% | 97.8% | 32 → 9 | 92 → 79 |
+| Respelled word by word | 4,000 | 848 | 309 | 80.7% | 92.4% | 544 → 123 | 304 → 186 |
+| **all** | 10,956 | 1,298 | 665 | 88.2% | 93.8% | 592 → 136 | 706 → 529 |
+
+The other held-out sets hardly changed: 3,410 → 3,405 wrong of the 67,808 pairs in every script, and 790 → 787 of the older 20,313.
+Of 60,000 pairs of different people with Arabic names 9 matched in 1.3 and 1 matches now.
+
+The bundled dictionary was made again from all names, the test names included, so these figures are for names it has not seen.
+
+**What it costs, and what is left**
+
+- A comparison of two new Arabic names takes about 6 ms instead of 3 ms, other new names 6.5 ms instead of 5.6 ms on average.
+- Hamid is حميد or حامد: such pairs go to review. Turkish final letters are not undone: Halit is not recognised as Khalid (it goes to review).
+- Of the pairs that are still missed, many differ in content: a title, a nickname, a father's name on one side, a wrong label.
+- A word that is Arabic and something else as well (Halla, an Icelandic name) can bring a name here that is not Arabic. The held-out
+  sets of 1.3 have 117 such uncertain Latin pairs: 14 were wrong before, 13 are now.
+- Pashto and Kurdish in their own letters stay with the general model; the dictionary made them worse.
+
+## Names in every script (version 1.3)
+
+Up to 1.2 only Han, kana, Hangul, Cyrillic, Arabic and Hebrew had learned spellings. All other scripts were transliterated by
+rules and compared as text, and two names in different scripts met in that text. Now there is one method for every pair.
+
+- **Learned spellings for 25 scripts and for foreign Latin alphabets** (`spelling.txt.gz`, `tools/train_spelling.py`): how each
+  letter or letter group of Thai, Georgian, Tamil, Greek, Ethiopic … is written in Latin letters, with probabilities, and a
+  dictionary of frequent words. Polish, Czech, Vietnamese, Latvian, Azerbaijani … names have their own model (`latn`): Džordžs Klūnijs = George Clooney.
+- **Two scripts that are not Latin** are compared through the likely Latin spellings of both sides (Τζορτζ Μπους = জর্জ বুশ goes through
+  George Bush). Han against another script uses the Chinese model of version 1.2 in the same way. Chinese against Latin names is unchanged.
+- **Words are paired freely**, so the order does not matter, and neighbours may be joined. The value of a pair is a log-likelihood
+  ratio: how much better the letters are explained than by chance. Rare words are strong evidence, a shared Maria is weak.
+- **Weighing the evidence** (`evidence_trees.json.gz`, `tools/fit_evidence.py`): 44 figures per pair (total value, worst word, words left
+  over on each side, initials, the score of the rules …) are combined by 400 small decision trees in plain Python. Even odds
+  are the match threshold; the caps for conflicts, numbers and exchanged fathers and sons still apply.
+- **Hard counter-examples.** Different people with one word in common, near-sounding names, and random strangers which an earlier
+  version found alike (12,735 of 461,157 random pairs). Without the last group strangers matched three to four times as often.
+- **Wrong labels.** Wikidata lists maiden names, stage names and pen names. Pairs in which a word on each side has nothing to do
+  with the other name were not used as examples of the same person, or the model learns that a first name is enough.
+- **Pinyin** syllables are never treated as spelling variants: Ma and Mao, Deng and Ding stay two surnames.
+- **Han against Han** compares simplified, traditional and Japanese forms (福沢 = 福澤); another surname is capped at 0.50 (`other_surname_cap`).
+- **Search** uses the most likely Latin spellings of every word as keys.
+- **Bugs fixed:** a one-word alias (Jack) matched everybody called Jack; Korean "-bin" was removed as a particle; a comma in Arabic, Burmese or
+  Chinese writing was not seen as one; Thai titles, Tibetan lineage words and Greek numerals (Β΄) counted as names.
+
+`use_evidence_model` switches the model off.
+
+**Data.** [ParaNames](https://github.com/bltlab/paranames) v2024.05.07.0: names of people from Wikidata (CC0) in over 400 languages
+(Sälevä and Lignos, LREC-COLING 2024). People were divided by a hash of their Wikidata number: 70% for the spellings, 14% to weigh
+the evidence, 8% for development, 8% for the test below. All names of the older test sets were left out as well. The development halves of the
+older test sets were also used to weigh the evidence. Half of the pairs are different people: a third
+of those have the same surname, a third the same first name, a sixth a surname that sounds similar; the rest are random. Names spelled
+exactly as in English were left out.
+
+Held-out result (67,808 pairs, only totals were looked at, three times during the work; threshold 0.85):
+
+| Held-out names | Pairs | Wrong in 1.2 | Wrong now | F1 in 1.2 | F1 now | False matches |
+|---|---|---|---|---|---|---|
+| Other scripts against Latin | 24,226 | 3,253 | 1,037 | 84.6% | 95.6% | 87 → 77 |
+| Foreign Latin alphabets against English | 14,400 | 2,038 | 1,074 | 83.6% | 92.0% | 40 → 33 |
+| Two scripts that are not Latin | 29,182 | 4,088 | 1,299 | 83.8% | 95.4% | 99 → 72 |
+| **all** | 67,808 | 9,379 | 3,410 | 84.1% | 94.7% | 226 → 182 |
+
+Precision rose from 99.1% to 99.4%, recall from 73.0% to 90.5%. No language group got worse.
+
+**Other scripts against Latin** (F1 in % in 1.2 → now): Odia 94→99, Hebrew 97→99, Tajik 97→98, Egyptian Arabic 97→98, Gujarati 95→98, Arabic 97→98, Russian 97→98, Korean 95→98, Telugu 94→98, Persian 91→98, Tamil 93→97, Malayalam 92→97, Bengali 88→97, Armenian 81→97, Kannada 90→97, Ukrainian 95→97, Japanese kanji 97→97, Marathi 86→96, Bulgarian 91→96, Kazakh 95→96, Urdu 83→96, Japanese kana 96→96, Punjabi 89→96, Nepali 89→96, Serbian 90→96, Hindi 89→96, Assamese 52→96, Mongolian 92→95, Macedonian 91→95, Chinese 95→95, Greek 60→95, Georgian 71→95, Pashto 83→94, Belarusian 89→93, Sinhala 56→93, Thai 25→92, Lao 22→91, Tibetan 8→90, Sorani Kurdish 62→90, Khmer 28→90, Yiddish 87→89, Amharic 74→89, Burmese 1→84.
+
+**Foreign Latin alphabets against English** (F1 in % in 1.2 → now): Albanian 98→98, Dutch 91→96, German 91→95, Slovene 93→94, Slovak 85→93, Indonesian 86→93, Lithuanian 70→93, French 87→93, Finnish 89→93, Polish 89→93, Hungarian 87→93, Spanish 87→92, Estonian 88→92, Azerbaijani 79→92, Latvian 57→92, Czech 85→92, Turkish 85→92, Croatian 85→91, Romanian 87→91, Swahili 81→90, Welsh 85→88, Esperanto 73→87, Vietnamese 73→86, Latin 58→84.
+
+**Two scripts that are not Latin** (F1 in % in 1.2 → now): Russian – Armenian 95→99, Arabic – Bengali 94→98, Hindi – Bengali 93→98, Russian – Georgian 91→98, Russian – Bengali 95→98, Armenian – Georgian 78→98, Kannada – Telugu 96→98, Russian – Japanese kana 95→97, Korean – Japanese kana 87→97, Arabic – Persian 94→97, Russian – Korean 89→97, Russian – Ukrainian 97→97, Hindi – Telugu 94→97, Hebrew – Korean 81→97, Hindi – Tamil 83→97, Tamil – Malayalam 84→97, Hindi – Punjabi 91→97, Greek – Armenian 56→97, Arabic – Korean 84→97, Russian – Kazakh 94→96, Arabic – Hebrew 93→96, Bengali – Tamil 82→96, Russian – Persian 93→96, Russian – Arabic 95→96, Bengali – Assamese 54→96, Russian – Serbian 93→96, Tamil – Telugu 86→96, Arabic – Hindi 89→96, Russian – Hebrew 95→96, Russian – Hindi 85→95, Hindi – Urdu 74→95, Russian – Chinese 90→95, Arabic – Urdu 92→95, Persian – Hebrew 89→95, Arabic – Japanese kana 87→95, Hindi – Marathi 92→95, Korean – Japanese kanji 90→94, Hebrew – Greek 71→94, Russian – Greek 63→93, Arabic – Greek 61→93, Japanese kana – Thai 46→93, Chinese – Korean 79→93, Arabic – Chinese 82→92, Chinese – Japanese kana 86→92, Chinese – Hindi 76→92, Korean – Thai 22→91, Chinese – Japanese kanji 61→90, Hebrew – Chinese 79→90, Chinese – Thai 35→87.
+
+On the older held-out sets (20,313 pairs, listed below) wrong decisions fell from 918 to 790: false matches from 193 to 165, missed pairs
+from 725 to 625. The gain is largest for Korean (F1 94.1% to 96.7%), Japanese (95.3% to 96.6%), katakana (95.9% to 96.8%) and the former
+Soviet Union (97.8% to 98.6%). Chinese against Latin names did not change.
+
+**What it costs, and what is left**
+
+- A comparison of two new names takes about 6 ms (2.5 ms before), one name against many about 1.8 ms (0.7 ms).
+- Against 1,500 random strangers a name in another language now has 0.06 false matches; version 1.2 had none in the same check.
+- Karasevich and Kutsevich end alike. For Cyrillic names such pairs go to review when some letters do not fit at all (`other_root_cap`).
+  That costs about 1% of the recall there. Сахарова and Bocharova still match, and so do Korean names one sound apart (김원일, Kim Hong-il).
+- Of the pairs that are still missed, many share no word at all: stage names, married names, pen names, translated titles, wrong labels.
+- Burmese, Lao, Khmer, Amharic and Sinhala were learned from only 400 to a few thousand names. Vietnamese and Latin names are often translated,
+  not transliterated. These groups are the weakest.
+
+## Chinese names (version 1.2)
+
+Up to 1.1 a Chinese name was turned into one Pinyin or Cantonese reading and compared as text. Now every character has its own
+learned list of Latin spellings with probabilities: 陈 is chen (61%), chan (28%), tran, tan, jin or chin.
+
+- **Learned spellings** (`chinese.txt.gz`, `tools/train_chinese.py`). Characters are aligned with the letters of 129,000 Wikidata
+  names. One table is for East Asian names (3,300 characters), one for transliterated Western words (1,500). Characters that
+  share a reading support each other, so rare ones are not learned from a single name. The value of an alignment is a log-likelihood ratio:
+  how much better the characters explain the letters than chance does. `namematch match` prints it per character.
+- **Weighing the evidence** (`chinese_trees.json.gz`, `tools/fit_chinese.py`). The former score, both alignments and the fit of
+  the first and last words are combined by 400 small decision trees, fitted on 30,000 pairs of names the spellings were not
+  learned from, and on 56,500 random unrelated pairs. Even odds are the match threshold. Everything is evaluated in plain Python.
+- **Surname only.** When nothing links the given names, the score is capped at 0.60 (`surname_only_cap`).
+- **Titles** in Chinese (皇后, 公主, 第一代…公爵) are recognised like the Western ones.
+- **Search** uses the learned spellings as keys. Of 877 test names the search never offered 12 for scoring before, 2 now.
+- **Bug fixed:** the surnames Ong and Ngo (also Pao, Sha, Zao, Doo …) were taken for company forms, so such people were compared
+  as companies. They now count only when written in capitals in mixed text (PAO Rosneft).
+
+`use_chinese_model` switches the model off. Measured on 10,000 held-out pairs. Both versions were run with a Han
+dictionary retrained without any evaluation name, as the bundled one knows some of them:
+
+| Second half (10,000 pairs) | F1 in 1.1 | F1 now | False matches | Missed |
+|---|---|---|---|---|
+| Western names | 89.5% | 94.5% | 290 → 158 | 345 → 180 |
+| Pinyin | 98.4% | 99.9% | 0 → 0 | 15 → 1 |
+| Short names, other spellings (Cantonese, Hokkien, Wade-Giles, Korean, Japanese, Vietnamese) | 71.1% | 80.7% | 72 → 98 | 571 → 374 |
+| other | 90.0% | 92.8% | 3 → 5 | 17 → 10 |
+| **all** | **86.1%** | **91.5%** | **365 → 261** | **948 → 565** |
+
+422 true pairs were gained and 39 lost, 32 of them to review. A search compares one name with many strangers: against 1,500 random
+other names a short Chinese name has 0.56 false matches (0.73 before), a Western one 0.68 (0.56 before). Western names with the
+same first name and another surname match wrongly in 0.8% of the cases (4.0% before). A comparison still takes about 3 ms.
+
+What is left: on the first half, 38% of the missed pairs share nothing but the surname, or not even that (stage names, English first names,
+wrong labels), and 37% are in review. Namesakes with the same sound (李伟, 李薇) cannot be told apart from Latin letters.
+
+Tried and dropped: adding 112,000 Japanese names to the training did not help.
+
 ## Improvements after the port
+
+The figures in this section are those of version 1.1.
+
 
 The port was measured on 42,595 labelled pairs and changed where it failed. Every data set was split in two halves by a hash of
 the Latin name. Errors were read and settings chosen on the first half only; for the second half only totals were looked
@@ -290,7 +531,7 @@ Data: Wikidata labels (CC0) for katakana and Hangul pairs, JMnedict (EDRDG, CC B
 
 ## Known limits
 
-- Western names written in Han are the weakest case for people (held-out recall 81%): the transliteration loses sounds, and Hong Kong names often pair an English given name with a Chinese one.
+- Short Chinese names in dialect or foreign spelling are the weakest case for people (held-out recall 73%): Hong Kong names often pair an English given name with a Chinese one, and rare Hokkien or Teochew spellings (Khaw = 许) are not in the training names.
 - Name order is inferred by testing both orders and penalising a swap by 4%. A Western given name that is also a Chinese surname can resolve ambiguously: set the order hint when you know it.
 - Latin-to-Latin variants between Slavic romanisations (Topuzidis vs Topuzydys) are only recovered when a Cyrillic original or the name pack provides the link. There is no Beider-Morse implementation.
 - Translated organisation names are only recognised when their words are in the vocabulary (mostly Russian, Ukrainian, Belarusian and English); about a quarter of the OFAC aliases are still missed. Japanese irregular readings, and Tamil and Bengali (where namesakes are common) remain the weakest cases; see rounds 3 and 6 above.

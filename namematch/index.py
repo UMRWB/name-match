@@ -7,8 +7,12 @@ import re
 import time
 from typing import Any, NamedTuple
 
+from . import variants
+from .chinese import is_chinese, likely_starts
+from .evidence import pieces
 from .foreign import likely_spellings
 from .metrics import dialect_fold, double_metaphone, skeleton
+from .spelling import likely
 
 _COMMON_KEY = 4000          # a key shared by more names than this says little
 
@@ -38,6 +42,20 @@ def blocking_keys(parsed):
         organisation = parsed.as_organisation()
         tokens += organisation.tokens
         keys.update(dict.fromkeys("c:" + c for c in organisation.concepts if c and c != "#"))
+    if parsed.config.use_chinese_model and is_chinese(parsed.norm):
+        for s in likely_starts(parsed.norm.tokens):
+            keys["p:" + s[:3]] = None
+            code = double_metaphone(s)[0]
+            if code:
+                keys["d:" + code] = None
+    elif parsed.config.use_evidence_model and not parsed.is_organisation:
+        for w in pieces(parsed.norm):
+            for s, less in likely(w.kind, w.native, 5):
+                if less > -4 and len(s) > 1:
+                    keys["p:" + s[:3]] = None
+                    code = double_metaphone(s)[0]
+                    if code:
+                        keys["d:" + code] = None
     for t in tokens:
         spellings = [r.text for r in t.readings]
         if t.fold == "foreign":
@@ -53,6 +71,15 @@ def blocking_keys(parsed):
             if t.abjad:
                 keys["k:" + skeleton(s)] = None
     return keys
+
+
+def variant_keys(parsed):
+    """Keys of the known variants of each word, for the query only: a search for Snyder also looks under Schneider."""
+    if parsed.is_organisation or not parsed.config.use_variant_model:
+        return []
+    known = variants.pack().variants_of
+    words = {v for p in pieces(parsed.norm) if p.kind == "latn" for v in known.get(p.plain, ())}
+    return sorted({"f:" + dialect_fold(w) for w in words})
 
 
 class NameIndex:
@@ -87,7 +114,7 @@ class NameIndex:
 
     def _candidates(self, parsed, limit):
         votes = {}
-        for key in blocking_keys(parsed):
+        for key in dict.fromkeys([*blocking_keys(parsed), *variant_keys(parsed)]):
             posting = self._postings.get(key, ())
             weight = 0.2 if len(posting) > _COMMON_KEY else 1
             for i in posting:

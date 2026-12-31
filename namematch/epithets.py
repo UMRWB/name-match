@@ -36,6 +36,26 @@ _KOREAN_POSSESSIVE = re.compile("^[가-힣]{2,}의\\s+(?=[가-힣])")
 _JAPANESE_POSSESSIVE = re.compile("^[ァ-ヺー・]{2,}の(?=[ァ-ヺ])")
 
 
+_HAN = "\u3400-\u9fff"
+_HAN_NOBLE = "公爵|侯爵|伯爵|子爵|男爵|大公|親王|亲王|王子|公主|國王|国王|女王|皇后|王后|王儲|王储|夫人|皇帝|蘇丹|苏丹"
+_HAN_ORDINAL_TITLE = re.compile(f"第[一二三四五六七八九十\\d]+[代任][^·,\\s]{{1,12}}?(?:{_HAN_NOBLE})")
+_HAN_TAIL = re.compile(f"(?<=[{_HAN}]{{2}}),.*$")
+_HAN_LEADING = re.compile(f"^(?:[^·,\\s]{{2,9}}?(?:{_HAN_NOBLE})(?=[{_HAN}]{{2,}})|[^·,\\s]{{2,8}}的(?=[{_HAN}]{{2,}})|教宗|教皇|聖(?=[{_HAN}]{{3,}}|[{_HAN}]{{2,}}·)|"
+                          f"圣(?=[{_HAN}]{{3,}}|[{_HAN}]{{2,}}·)|(?:唐|小|大|老)·|小(?=[{_HAN}]{{2,}}·))")
+_HAN_TRAILING = re.compile(f"(?<=[{_HAN}]{{2}})(?:{_HAN_NOBLE}|伯爵夫人|公爵夫人|博士|爵士|主教|總主教|总主教|神父|太后|太子)$")
+
+
+def _without_han_titles(text):
+    """第一代格蘭維爾伯爵約翰·加特利 -> 約翰·加特利, 剑桥公爵威廉王子 -> 威廉, 薩伏依的瑪格麗塔 -> 瑪格麗塔."""
+    if not re.search(f"[{_HAN}]{{3}}", text):
+        return text
+    out = _HAN_ORDINAL_TITLE.sub("", text).strip(" ,")
+    out = _HAN_TAIL.sub("", out)
+    for _ in range(2):
+        out = _HAN_LEADING.sub("", out)
+    return _HAN_TRAILING.sub("", out)
+
+
 def _roman(text):
     total = 0
     for c, following in zip(text, text[1:] + " "):
@@ -87,6 +107,6 @@ def take_noble_tail(text):
 
 def without_epithets(text):
     """The name without leading titles, "of ...", "the ..." and possessive epithets; '' when there are none."""
-    out = _JAPANESE_POSSESSIVE.sub("", _KOREAN_POSSESSIVE.sub("", text))
+    out = _JAPANESE_POSSESSIVE.sub("", _KOREAN_POSSESSIVE.sub("", _without_han_titles(text)))
     out = _LEADING.sub("", _LATIN_EPITHET.sub("", out)).strip()
     return out if out and out != text else ""
