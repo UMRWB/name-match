@@ -4,7 +4,7 @@ Decides whether two names belong to the same person, across scripts and spelling
 陈大文 = Chan Tai Man, Сергей Иванов = Sergei Ivanov, محمد علي = Mohammed Ali, 乔治布什 = George Bush,
 บารัก โอบามา = Barack Obama, Τζορτζ Μπους = জর্জ বুশ, Džordžs Klūnijs = George Clooney.
 
-It is made for the names of people only. Names of companies are compared word by word like a person's name, with poor results.
+It is made for the names of people only. Companies, ships and places are not recognised, and get a score as if they were people.
 
 It started as a Python port of the NameMatch HTML app and has since become more accurate. It uses only the Python standard library (3.9 or later), works offline, and
 can be used from the command line or as a library.
@@ -78,7 +78,7 @@ server, not against a live model.
 import namematch
 
 r = namematch.match("Bill Gates", "William H. Gates")
-r.score, r.decision, r.rules        # 0.9496, 'match', ['nickname']
+r.score, r.decision, r.rules        # 0.9608, 'match', ['nickname']
 print(r.explain())                  # all four stages
 r.to_dict(trace=True)               # ready for JSON
 
@@ -104,29 +104,32 @@ On Windows and macOS, scripts that use `jobs` need the usual `if __name__ == "__
 
 ## Accuracy and speed
 
-Measured on 20,313 labelled pairs. They were kept out of the training of the new models, and only their totals were looked at
+Two kinds of figures matter. The tables here are for single pairs. A search in a long list compares one name with thousands of others and raises
+far more false alarms: see the stress test.
+
+Measured on 18,476 labelled pairs of names of people. They were kept out of the training of the new models, and only their totals were looked at
 during development:
 
-| | Port of the original app | Now |
-|---|---|---|
-| Wrong decisions | 2,222 (10.9%) | 790 (3.9%) |
-| Precision | 97.7% | 97.9% |
-| Recall | 78.3% | 93.6% |
+| | Port of the original app | 1.6 | Now (1.7) |
+|---|---|---|---|
+| Wrong decisions | 1,705 (9.2%) | 465 (2.5%) | 456 (2.5%) |
+| Precision | 98.1% | 98.2% | 98.5% |
+| Recall | 81.1% | 96.2% | 96.0% |
 
-The largest gains are in Hebrew (F1 49% to 98%), Arabic (69% to 98%) and organisations (OFAC: 73% to 87%). The weakest cases are
-translated organisation names and Chinese names in dialect spelling (below). `namematch notes` has the full table and method.
+The largest gains are in Hebrew (F1 49% to 98%) and Arabic (69% to 98%). `namematch notes` has the method.
 
 Names of people in 66 languages, against English and against each other, were measured on 67,808 further held-out pairs from Wikidata.
 Half of them are different people, most of those with the same surname, first name or a surname that sounds similar:
 
 | Held-out names | Pairs | Wrong in 1.2 | Wrong now | F1 in 1.2 | F1 now |
 |---|---|---|---|---|---|
-| Other scripts against Latin (Greek, Thai, Hindi, Georgian, Arabic, Korean …) | 24,226 | 3,253 | 906 | 84.6% | 96.1% |
-| Foreign Latin alphabets against English (Latvian, Vietnamese, Turkish …) | 14,400 | 2,038 | 1,022 | 83.6% | 92.4% |
-| Two scripts that are not Latin (Russian and Arabic, Chinese and Thai …) | 29,182 | 4,088 | 1,167 | 83.8% | 95.9% |
-| **all** | 67,808 | 9,379 | 3,095 | 84.1% | 95.3% |
+| Other scripts against Latin (Greek, Thai, Hindi, Georgian, Arabic, Korean …) | 24,226 | 3,253 | 932 | 84.6% | 96.0% |
+| Foreign Latin alphabets against English (Latvian, Vietnamese, Turkish …) | 14,400 | 2,038 | 933 | 83.6% | 93.1% |
+| Two scripts that are not Latin (Russian and Arabic, Chinese and Thai …) | 29,182 | 4,088 | 1,294 | 83.8% | 95.4% |
+| **all** | 67,808 | 9,379 | 3,159 | 84.1% | 95.1% |
 
-Precision is 99.2%, recall 91.6%. The weakest languages are Burmese, Latin and Vietnamese (86%), Esperanto (88%) and Welsh (89%).
+Precision is 99.5%, recall 91.2%. Version 1.6 had 3,095 wrong decisions: 1.7 has a third fewer false matches (250 → 166) and 5% more missed pairs
+(2,845 → 2,993). The weakest languages are Burmese (85%), Latin (87%), Esperanto (88%), Vietnamese (89%) and Yiddish (89%).
 Many of the missed pairs share no word: stage names, married names, translated titles, wrong labels.
 
 English and other Western surnames were measured on 13,302 held-out pairs with one word exchanged. The first and third group are spellings that
@@ -134,15 +137,15 @@ users of Ancestry.com marked as the same name or as another one. The common name
 
 | One word differs | Pairs | Wrong in 1.4 | Wrong now | False matches |
 |---|---|---|---|---|
-| Surnames, marked by people (Hiatt = Hyatt, but not Conn = Conner) | 5,000 | 1,385 | 838 | 1,050 → 605 |
-| Common surnames that look alike | 2,049 | 559 | 172 | 522 → 85 |
-| Given names, marked by people | 3,983 | 669 | 480 | 233 → 223 |
-| Common given names that look alike | 270 | 34 | 16 | 32 → 14 |
-| Another surname or given name | 2,000 | 9 | 7 | 9 → 7 |
-| **all** | 13,302 | 2,656 | 1,513 | 1,846 → 934 |
+| Surnames, marked by people (Hiatt = Hyatt, but not Conn = Conner) | 5,000 | 1,385 | 804 | 1,050 → 472 |
+| Common surnames that look alike | 2,049 | 559 | 171 | 522 → 53 |
+| Given names, marked by people | 3,983 | 669 | 469 | 233 → 243 |
+| Common given names that look alike | 270 | 34 | 18 | 32 → 14 |
+| Another surname or given name | 2,000 | 9 | 8 | 9 → 8 |
+| **all** | 13,302 | 2,656 | 1,470 | 1,846 → 790 |
 
-F1 rose from 77.1% to 86.2%. "Now" is version 1.5; 1.6 has the same result but for four pairs (1,517). These figures are for a version trained without the test pairs; the file that ships was trained again on all pairs.
-Two spellings of a common surname that are not in the list now go to review more often: 65% match and 24% go to review, before 85% matched.
+F1 rose from 77.1% to 86.2%. These figures are for a version trained without the test pairs; the file that ships was trained again on all pairs.
+Two spellings of a common surname that are not in the list of known variants often go to review: 53% match and 37% go to review (65% and 24% in 1.6).
 
 Arabic names were also measured on a harder set of their own: 10,956 held-out pairs. In the last group every word of a name was replaced
 by another spelling of it, and in half of the pairs one word was exchanged for another Arabic name, often one with the same consonants
@@ -150,18 +153,18 @@ by another spelling of it, and in half of the pairs one word was exchanged for a
 
 | Arabic names | Pairs | Wrong in 1.3 | Wrong now | F1 in 1.3 | F1 now | False matches |
 |---|---|---|---|---|---|---|
-| English against other Latin spellings (Khalid = Chalid), namesakes | 2,956 | 326 | 268 | 87.7% | 90.0% | 16 → 4 |
-| Latin against Arabic letters | 4,000 | 124 | 88 | 96.9% | 97.8% | 32 → 9 |
-| Respelled word by word (Abdelrahman El-Sayed = Abd al-Rahman al-Sayyid) | 4,000 | 848 | 309 | 80.7% | 92.4% | 544 → 123 |
-| **all** | 10,956 | 1,298 | 665 | 88.2% | 93.8% | 592 → 136 |
+| English against other Latin spellings (Khalid = Chalid), namesakes | 2,956 | 326 | 264 | 87.7% | 90.2% | 16 → 3 |
+| Latin against Arabic letters | 4,000 | 124 | 87 | 96.9% | 97.8% | 32 → 9 |
+| Respelled word by word (Abdelrahman El-Sayed = Abd al-Rahman al-Sayyid) | 4,000 | 848 | 311 | 80.7% | 92.4% | 544 → 118 |
+| **all** | 10,956 | 1,298 | 662 | 88.2% | 93.8% | 592 → 130 |
 
-"Now" is version 1.4; 1.6 has 656 wrong. Spellings that stand for two names (Hamid is حميد or حامد) go to review. Many of the pairs that are still missed are other names of the
+Spellings that stand for two names (Hamid is حميد or حامد) go to review. Many of the pairs that are still missed are other names of the
 person: a title, a nickname, a father's name that only one side has.
 
 Chinese names were also measured on a harder set of their own: 10,000 held-out pairs, half of them different people, many of
-those with the same surname or first name.
+those with the same surname or first name. This set was measured for version 1.2 and not again.
 
-| Chinese against Latin names | Pairs | F1 in 1.1 | F1 now |
+| Chinese against Latin names | Pairs | F1 in 1.1 | F1 in 1.2 |
 |---|---|---|---|
 | Western names in Chinese characters (威廉·格萊斯頓) | 5,999 | 89.5% | 94.5% |
 | Hong Kong, Taiwan, Singapore, Korea, Japan, Vietnam and other short names | 3,312 | 71.1% | 80.7% |
@@ -175,110 +178,101 @@ The bundled samples are easier or known to the matcher, so expect lower figures 
 
 | Bundled set | Pairs | Precision | Recall | F1 |
 |---|---|---|---|---|
-| synthetic, seed 42 | 928 | 97.8% | 99.7% | 98.7% |
+| synthetic, seed 42 | 928 | 98.1% | 99.5% | 98.8% |
 | tamga sample (Cyrillic, Central Asia) | 600 | 97.5% | 98.3% | 97.9% |
-| Wikidata sample (15 language groups) | 1,969 | 96.3% | 97.0% | 96.6% |
+| Wikidata sample (15 language groups) | 1,969 | 97.7% | 97.4% | 97.6% |
 
-A comparison of two new names takes about 6 ms and one name against many 1.5 ms each. The data files take 3.8 MB, load in a quarter of a second on
+A comparison of two new names takes about 5 to 6 ms and one name against many 1.5 ms each. The data files take 3.8 MB, load in a quarter of a second on
 first use and need about 85 MB of memory. Results are kept for reuse, so memory grows with the number of different names: see the stress test.
 
 `screen` and `NameIndex.search` find the 200 names that share most letters and sounds with the query, and score the 100 most similar of them;
-`--max-candidates` changes that number and `--brute-force` scores everything. A search among 15,000 names of all scripts takes 0.26 seconds
+`--max-candidates` changes that number and `--brute-force` scores everything. A search among 15,000 names of all scripts takes about 0.2 seconds
 (5.2 in 1.5), and building the index about 1 ms per name. In a list of 42,052 names the right one was among those 100 for 98.1% of 1,200 queries
 (98.8% in 1.5, which compared up to 1,500).
 What is not among them is not found, so use `--brute-force` when nothing may be missed.
 
 ## Stress test
 
-Version 1.6.0, one process on a 4-core Linux server with Python 3.13 unless stated. The names are held-out names of people from Wikidata (ParaNames).
-`tools/stress.py` repeats every part except the CSV files with your own list of names.
+Version 1.7.0, one process on a 4-core Linux server with Python 3.13 unless stated. The names are held-out names of people from Wikidata (ParaNames).
+`tools/stress.py` repeats every part except the CSV files with your own list of names. The numbers of version 1.6 are given where they changed much.
 
-**The main result: a long list raises false alarms for most people.** 500 people who are *not* in the list were looked up. The list mixes
+**The main result: a long list still raises false alarms, but far fewer than before.** 500 people who are *not* in the list were looked up. The list mixes
 all scripts, and holds some people under several spellings:
 
-| Names in the list | A false match | From 0.90 | From 0.95 | A match or a review |
+| Names in the list | A false match (1.6 → now) | From 0.90 | From 0.95 | A match or a review |
 |---|---|---|---|---|
-| 1,000 | 5% of the people | 1% | 0% | 23% |
-| 10,000 | 23% | 9% | 2% | 62% |
-| 100,000 | 60% | 28% | 7% | 92% |
+| 1,000 | 5% → **1%** of the people | 1% → 1% | 0% → 0% | 23% → 13% |
+| 10,000 | 23% → **12%** | 9% → 4% | 2% → 1% | 62% → 43% |
+| 100,000 | 60% → **36%** | 28% → 16% | 7% → 5% | 92% → 83% |
 
-A single comparison is rarely wrong (1.7 false matches per 100,000 names), but every search makes that many comparisons. A name alone cannot settle
+A single comparison is rarely wrong (0.7 false matches per 100,000 names, 1.7 in 1.6), but every search makes that many comparisons. A name alone cannot settle
 this: compare the date of birth, nationality or an identifier as well. A higher threshold helps at a price: from 0.85 to 0.90 to 0.95 the share of
-true pairs found falls from 91.6% to 87.8% to 76.7%.
+true pairs found falls from 91.2% to 88.0% to 80.3%.
 
-With the other spelling of those 500 people added to the list of 100,000, 85.6% were found as a match and 2.6% as a review; **11.8% were
-not found**. Compared directly, 7.0% of the pairs score below 0.65, because the names have little in common (Rauf Orbay, Hüseyin Rauf Bey). The other
-5 in 100 are lost by the search: more similar names took the ten places of the result, or the name was not among the 100 that were compared.
+With the other spelling of those 500 people added to the list of 100,000, 86.2% were found as a match (85.6% in 1.6) and 2.0% as a review; **11.8% were
+not found**, as before. Compared directly, 7.8% of the pairs score below 0.65, because the names have little in common (Rauf Orbay, Hüseyin Rauf Bey). The other
+4 in 100 are lost by the search: more similar names took the ten places of the result, or the name was not among the 100 that were compared.
 
 **Disguised names.** 1,000 names of two or three words in Latin letters (fewer where a change does not apply), each compared with its changed form:
 
 | Change | Match | Review | Missed |
 |---|---|---|---|
 | Upper or lower case, accents removed, full-width letters, invisible characters, extra punctuation, surname first | 99.8–100% | 0–0.2% | 0% |
-| Title and suffix, initial for the first name, middle name or second surname added, no spaces, space inside the surname | 99.4–100% | 0–0.5% | 0–0.5% |
-| Digits for letters (J4sb1r S1ngh) | 98.7% | 1.2% | 0.1% |
-| One typo / two / three | 96.6 / 89.7 / 86.8% | 3.3 / 8.9 / 10.7% | 0.1 / 1.4 / 2.5% |
-| First name missing | 96.2% | 3.3% | 0.5% |
-| Vowels removed (Jsbr Sngh) | 93.2% | 5.5% | 1.3% |
-| Scan errors (rn for m, 1 for l, 0 for o) | 88.9% | 8.7% | 2.4% |
-| Wrong text encoding (FernÃ¡ndez) | 85.6% | 11.8% | 2.6% |
-| Surname missing | 66.0% | 31.0% | 3.0% |
-| Many Cyrillic look-alike letters (Jаsbіr) | 62.1% | 19.2% | **18.7%** |
-| Cut off after 12 characters | 57.4% | 24.4% | **18.2%** |
-| Wrong first letter of the surname (Sandhu, Dandhu) | 36.4% | 33.9% | **29.7%** |
-| S p a c e d or d.o.t.t.e.d letters | 1.4% | 5.8% | **92.9%** |
-| Words spelled backwards | 0.3% | 0.5% | **99.2%** |
+| Title and suffix, initial for the first name, middle name or second surname added, no spaces, space inside the surname | 99.5–100% | 0–0.3% | 0–0.5% |
+| S p a c e d or d.o.t.t.e.d letters | 99.8% (1.4% in 1.6) | 0.2% | 0% |
+| Cyrillic look-alike letters (Jаsbіr) | 100% (62% in 1.6) | 0% | 0% |
+| Digits for letters (J4sb1r S1ngh) | 98.4% | 1.5% | 0.1% |
+| One typo / two / three | 96.1 / 91.1 / 87.9% | 3.9 / 7.9 / 10.0% | 0 / 1.0 / 2.1% |
+| Wrong text encoding (FernÃ¡ndez) | 95.7% (86% in 1.6) | 2.5% | 1.8% |
+| First name missing | 92.2% (96% in 1.6) | 7.3% | 0.5% |
+| Vowels removed (Jsbr Sngh) | 91.8% | 6.9% | 1.3% |
+| Scan errors (rn for m, 1 for l, 0 for o) | 89.1% | 8.7% | 2.2% |
+| Surname missing | 65.9% | 31.8% | 2.3% |
+| Cut off after 12 characters | 59.5% | 26.1% | **14.3%** |
+| Wrong first letter of the surname (Sandhu, Dandhu) | 37.3% | 36.0% | **26.7%** |
+| Words spelled backwards | 0.4% | 0.2% | **99.4%** |
 
 **Size and load**
 
-| Names in the list | Time to build | Memory | Search, median | Slowest of 60 |
+| Names in the list | Time to build | Memory (1.6 → now) | Search, median | Slowest of 60 |
 |---|---|---|---|---|
-| 1,000 | 1 s | 40 MB | 165 ms | 1.6 s |
-| 10,000 | 8 s | 0.5 GB | 231 ms | 2.0 s |
-| 100,000 | 72 s | 1.9 GB | 189 ms | 3.6 s |
-| 140,000 | 99 s | 2.3 GB | 202 ms | 0.5 s |
+| 1,000 | 1 s | 44 MB | 152 ms | 1.7 s |
+| 10,000 | 7 s | 0.5 → 0.3 GB | 243 ms | 2.3 s |
+| 100,000 | 79 s | 1.9 → 0.9 GB | 213 ms | 4.3 s |
+| 140,000 | 110 s | 2.3 → 1.2 GB | 215 ms | 0.6 s |
 
-- 10,000 pairs of a CSV file take 71 s with one process and 23 s with four, with identical results.
-- 50,000 comparisons of different names in one process: a steady 5.8 ms each, but memory grew by 1.2 GB after 10,000 and 2.5 GB after 50,000. The growth
-  slows down because the stores of earlier results have a limit. With `--jobs` every process has its own.
+- 10,000 pairs of a CSV file take 62 s with one process and 20 s with four, with identical results.
+- 50,000 comparisons of different names in one process: a steady 5.4 to 6 ms each. Memory grew by 0.4 GB after 10,000 and 0.8 GB after 50,000 (1.2 and 2.5 GB in
+  1.6), because the stores of earlier results are smaller now. With `--jobs` every process has its own.
 - Eight threads that share a matcher give the same results as one, but Python runs them one at a time: use processes for speed.
 
 **Broken input**
 
-- 18,251 random pairs (control characters, half characters, mixed scripts): no errors, no score outside 0 to 1, every name matches itself. In 10 pairs
+- 11,781 random pairs (control characters, half characters, mixed scripts): no errors, no score outside 0 to 1, every name matches itself. In 6 pairs
   the order of the two names changed the score, by up to 0.08; none was found among 3,000 pairs of real names.
-- 5,000 titles, brackets, commas or accents, or 100,000 spaces: at most 0.2 s. One very long *word* is slow, see below.
+- 5,000 titles, brackets, commas or accents, 100,000 spaces or a million letters without a space: at most 0.1 s. Names are cut to 500 characters and words to 80.
 
 ## Known weaknesses
 
 Accuracy
 
-- **Common names, partial names and single words.** Smith = John Smith (0.92) and Mohammed Ali = Mohammed Ali Hassan (0.97) are matches by design, and are behind many
-  of the false alarms above.
-- **What follows a title is ignored.** Frederick I, Duke of Austria and Frederick I, Duke of Württemberg score 1.00.
-- **Names that differ by one letter.** Daniel and Danielle Scott (0.91), Ivan Petrov and Ivan Petrova (0.97), Qin Qiang and Qin Qing (0.96) match.
+- **Names that differ by one letter.** Daniel and Danielle Scott (0.90), Ivan Petrov and Ivan Petrova (0.97), Qin Qiang and Qin Qing (0.95) match.
+- **Longer forms of a common name.** Mohammed Ali = Mohammed Ali Hassan (0.97) is a match by design. A single word is now a review: Smith and John Smith (0.72, a match in 1.6).
 - **Pinyin hides the characters.** Wang Wei matches 王伟 as well as 王薇, with 1.00 each.
-- **Some languages are missed more often.** Of the pairs of one person, against English, 24% are not matched for Vietnamese and Latin, 22% for Burmese, 21% for Esperanto and 20% for
-  Welsh, but only 2 to 3% for Hebrew, Russian and Arabic. Burmese also has the most false matches (4% of the pairs of different, similar names).
-  People from some backgrounds are therefore missed or stopped more often than others.
-- **People only.** Companies, ships and places are not recognised as such and get a score like any other name.
+- **Some languages are missed more often.** Of the pairs of one person, against English, 23% are not matched for Burmese, 22% for Latin, 21% for Esperanto, 20% for Vietnamese and
+  18 to 19% for Yiddish, Kurdish (Sorani), Khmer and Amharic, but only 2 to 3% for Persian, Tajik and Egyptian Arabic. Burmese also has the most false matches (3% of the pairs of
+  different, similar names). People from some backgrounds are therefore missed or stopped more often than others.
 - **Unrelated names of one person** (stage names, married names, Sandy Lam = 林憶蓮) cannot be found.
-- **Easy ways around it:** spaced or dotted letters, a changed first letter of the surname, or whole words in look-alike letters.
-- **Placeholders are names, too:** Unknown = Unknown and N/A = N/A score 1.00. Remove them first.
+- **Chinese surnames in rare dialect spelling** can fall just below a review: Khaw Boon Wan = 许文远 scores 0.63.
+- **Easy ways around it:** a changed first letter of the surname, or words spelled backwards.
+- **People only.** Companies, ships and places are not recognised as such and get a score like any other name.
 
 Behaviour
 
 - **A search is a shortcut.** It compares 100 names, and the right one is among them for 98.1% of queries. `--brute-force` compares all, at about 1.5 ms per name.
-- **Very long words can block the program.** Time grows with the square of the length: 2 s for 1,000 Cyrillic letters without a space and 9 s for 10,000 Latin ones.
-  Limit the length of names from outside sources, to 200 characters for example.
-- **Memory** of 2 GB and more for long lists or long runs, as shown above.
-- **CSV files are not checked much.** Only UTF-8 with commas or tabs is read; other encodings and semicolons give an error message. The following do not:
-  - without columns `name_a` and `name_b`, `batch` compares the first two columns, whatever they are (such as id and first name), and the header as well;
-  - a quotation mark that is never closed swallows the rows after it;
-  - empty rows are left out of the output, and a row with too many cells shifts its results to the right;
-  - in `screen`, `row` counts the names that are not empty, so it is not the row of the file when some are;
-  - a cell of more than 131,072 characters stops the program with a Python error;
-  - cells that begin with `=` are written unchanged, and a spreadsheet may run them as a formula.
+- **Memory** of about 1.2 GB for a list of 140,000 names. Every process of `--jobs` has its own.
+- **CSV files must be clean.** Files in other encodings need `--encoding`, and a file with a broken row is refused as a whole.
+- **Settings for organisations are gone** since 1.7. A configuration file of an older version that contains them is refused; delete the lines with `organisation_` and `entity_type`.
 - **There is no date of birth, nationality, list update or audit log.** For screening it can only be a first step, with a person who decides.
 
 ## Tests

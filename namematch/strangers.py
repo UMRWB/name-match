@@ -14,7 +14,7 @@ from .resources import read_data, run_trees
 
 #: pairs below this score are not looked at again
 GATE = 0.6
-#: added to the log-odds: with it as many true pairs are found as without this check, and less than a third of the false alarms
+#: added to the log-odds: with it about as many true pairs are found as without this check, and less than a third of the false alarms of searches
 SHIFT = 0.9
 #: flattens the scores below the match threshold, so that as many true pairs as before get at least a review
 REVIEW = 0.7
