@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -48,6 +49,41 @@ def _traditional_set():
 def canonical(text):
     """One form for every way of writing the same characters: 澤 = 泽 = 沢."""
     return simplify(text).translate(_canonical_table())
+
+
+#: forms that name lists of both countries use for one person although they are, strictly, other characters or readings
+_JAPANESE_FORMS = ("丰豊藏蔵滨浜铁鉄高髙崎﨑富冨传伝边邉俞兪淸清熙煕渊渕筱筿胁脇艺芸岛嶋佛仏轻軽锺钟喻喩斋齐齐斋渉涩蕂藤崎嵜赞讃靑青逹达滨濵勖勗尙尚馀余沉沈麋糜浜滨纲网皙晳熏薫穣让强彊内內坂阪児儿仮假弁辨"
+                   "予豫缶罐欠缺糸丝虫蟲沢泽")
+
+
+@lru_cache(maxsize=1)
+def _loose_table():
+    out = {}
+    for x, y in zip(_JAPANESE_FORMS[::2], _JAPANESE_FORMS[1::2]):
+        x, y = canonical(x), canonical(y)
+        if x != y:
+            out[ord(y)] = out.get(ord(x), x)
+    return out
+
+
+@lru_cache(maxsize=100_000)
+def loose(text):
+    """canonical() that also unites the forms of Japanese lists (豊 = 丰, 斎 = 斉) and writes 佐々木 as 佐佐木."""
+    text = re.sub("(.)々", r"\1\1", canonical(text))
+    return text.translate(_loose_table()).translate(_loose_table())
+
+
+def forms_of(ch):
+    """The character and its traditional forms."""
+    return (ch,) + tuple(_traditional().get(simplify(ch), ()))
+
+
+def other_surname(a, b):
+    """True when two names in characters start with unrelated surnames (not used for transliterated foreign names)."""
+    if "·" in a or "·" in b or min(len(a), len(b)) < 2:
+        return False
+    a, b = canonical(a), canonical(b)
+    return not set(a[:2]) & set(b[:2]) and not set(readings_of(a[0])) & set(readings_of(b[0]))
 
 
 def readings_of(ch):
@@ -469,11 +505,17 @@ def log_odds(values):
     return total
 
 
-def to_score(odds, threshold):
-    """Even odds are the match threshold; the slope below it leaves room for a review zone (about 1 in 6)."""
+EVEN = 0.85                  # score of even odds: the usual match threshold
+
+
+def to_score(odds, slope=1.0):
+    """Even odds are the usual match threshold, whatever threshold is set, so that a higher one is stricter.
+
+    The slope below it leaves room for a review zone (about 1 in 6).
+    """
     if odds >= 0:
-        return threshold + (1 - threshold) * (2 / (1 + math.exp(-odds)) - 1)
-    return threshold * 2 / (1 + math.exp(-odds / 3.5))
+        return EVEN + (1 - EVEN) * (2 / (1 + math.exp(-odds * slope)) - 1)
+    return EVEN * 2 / (1 + math.exp(-odds / 3.5))
 
 
 def is_chinese(norm):

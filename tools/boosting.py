@@ -44,18 +44,21 @@ def _best_split(columns, rows, features, g, h, ridge, smallest):
     return best
 
 
-def fit(x, y, rounds=400, rate=0.06, leaves=8, smallest=20, ridge=5.0, row_share=0.5, feature_share=0.3, seed=0, progress=None):
+def fit(x, y, rounds=400, rate=0.06, leaves=8, smallest=20, ridge=5.0, row_share=0.5, feature_share=0.3, seed=0, progress=None,
+        weights=None):
     """(start, trees): the log-odds are *start* plus the sum of all trees; a node is [feature, threshold, left, right]."""
     rng, n, width = random.Random(seed), len(x), len(x[0])
     edges = [_edges([row[f] for row in x]) for f in range(width)]
     columns = [bytes(bisect_left(edges[f], row[f]) for row in x) for f in range(width)]
-    mean = sum(y) / n
+    weights = weights or [1] * n
+    total = sum(weights)
+    mean = sum(w * t for w, t in zip(weights, y)) / total
     start = math.log(mean / (1 - mean))
     odds, trees, exp = [start] * n, [], math.exp
     for r in range(rounds):
         p = [1 / (1 + exp(-o)) for o in odds]
-        g = [t - q for t, q in zip(y, p)]
-        h = [q * (1 - q) for q in p]
+        g = [w * (t - q) for w, t, q in zip(weights, y, p)]
+        h = [w * q * (1 - q) for w, q in zip(weights, p)]
         features = rng.sample(range(width), max(1, round(width * feature_share)))
         root = [None, rng.sample(range(n), max(1, round(n * row_share)))]              # [split, rows] while growing
         open_leaves = [(root, _best_split(columns, root[1], features, g, h, ridge, smallest))]
@@ -84,5 +87,5 @@ def fit(x, y, rounds=400, rate=0.06, leaves=8, smallest=20, ridge=5.0, row_share
 
         trees.append(finish(root, range(n)))
         if progress and (r + 1) % 50 == 0:
-            progress(f"round {r + 1}: mean loss {-sum(math.log(q if t else 1 - q) for t, q in zip(y, p)) / n:.4f}")
+            progress(f"round {r + 1}: mean loss {-sum(w * math.log(q if t else 1 - q) for w, t, q in zip(weights, y, p)) / total:.4f}")
     return round(start, 4), trees

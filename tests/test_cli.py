@@ -35,7 +35,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("0.993  MATCH", out)
         self.assertIn("Stage 4", run("match", "-e", "王伟", "Wang Wei")[1])
-        data = json.loads(run("match", "--json", "--adjudicate", "rules", "Smith, Catherine", "Katherine Smyth")[1])
+        data = json.loads(run("match", "--json", "--adjudicate", "rules", "Ahmed Hassan", "Ahmad Hussein")[1])
         self.assertEqual(data["adjudication"]["verdict"]["source"], "rule-based adjudicator")
 
     def test_interactive_match(self):

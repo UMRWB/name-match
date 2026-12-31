@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
-from . import chinese, eastasian, foreign, organisation
+from . import chinese, eastasian, evidence, foreign, organisation
 from .config import ORDERS, Config
 from .metrics import jaro_winkler
 from .normalize import normalize
@@ -52,6 +52,7 @@ class Variant:
         self.primary = primary or norm.primary
         self.tokens = trans.tokens if tokens is None else tokens
         self.reduced = False             # titles and epithets were set aside
+        self.nickname = False            # a single alias word, only comparable with single words
         #: Chinese readings of Hangul would otherwise compete with ordinary Korean names
         self.needs_pinyin = label == eastasian.CHINESE_IN_KOREAN or label.startswith("Hangul by sound ") and "(" not in label
         self._pinyin = None
@@ -123,6 +124,7 @@ class Alignment:
     swapped: bool = False
     exact: bool = False
     homophones: bool = False
+    conflict: bool = False          # each name has a word that the other lacks
     notes: list = field(default_factory=list)
     variant_a: Optional[Variant] = None
     variant_b: Optional[Variant] = None
@@ -345,6 +347,10 @@ class NameMatcher:
             sub = self._normalize(alias)
             if sub.tokens:
                 variants.append(Variant(f"alias “{alias}”", sub, transliterate(sub, cfg)))
+                if len(sub.tokens) == 1 and len(norm.tokens) > 1:       # John "Jack" Smith: Jack Smith, but not any Jack
+                    variants[-1].nickname = True
+                    sub = self._normalize(f"{alias} {norm.tokens[-1]}")
+                    variants.append(Variant(f"alias “{alias}” with the surname", sub, transliterate(sub, cfg)))
         return ParsedName(norm.raw, order, norm, variants, cfg)
 
     def _add_readings(self, variants, norm):
@@ -464,10 +470,19 @@ class NameMatcher:
         elif han and simplify(ca) == simplify(cb):
             found.score, found.exact = 1.0, True
             found.notes.insert(0, "exact after traditional→simplified fold")
-        elif han and found.score > c.native_cap:
+        elif han and chinese.canonical(ca.replace(" ", "")) == chinese.canonical(cb.replace(" ", "")):
+            found.score, found.exact = 1.0, True
+            found.notes.insert(0, "the same characters in their Japanese and Chinese forms")
+        elif han and chinese.loose(ca.replace(" ", "")) == chinese.loose(cb.replace(" ", "")):
+            found.score, found.exact = max(found.score, 0.95), True
+            found.notes.insert(0, "forms of the same characters that lists use for one another")
+        elif han and found.score > c.native_cap and not ("·" in va.norm.tokens and "·" in vb.norm.tokens):
             found.score, found.homophones = c.native_cap, True
             found.notes.append("same-script mismatch: different Han characters share a reading (homophones) "
                                f"→ capped at {c.native_cap:g}")
+        if han and not found.exact and found.score > c.other_surname_cap and chinese.other_surname(ca, cb):
+            found.score = c.other_surname_cap
+            found.notes.append(f"the surnames share neither characters nor a reading → capped at {c.other_surname_cap:g}")
         return found
 
     def _joined(self, va, vb):
@@ -487,7 +502,7 @@ class NameMatcher:
     def _partial(self, va, vb):
         """Mononym vs full name: the single token is compared with every token of the longer name."""
         c = self._config
-        if not c.use_partial_names or va.primary != "Latin" or vb.primary != "Latin":
+        if not c.use_partial_names or va.primary != "Latin" or vb.primary != "Latin" or va.nickname or vb.nickname:
             return None
         if len(va.tokens) == 1 and len(vb.tokens) >= 2:
             single, others, flip = va.tokens[0], vb.tokens, False
@@ -558,6 +573,8 @@ class NameMatcher:
                 vb = vb.without_muhammad() if drop_b else vb
                 if (va.needs_pinyin and not vb.is_pinyin) or (vb.needs_pinyin and not va.is_pinyin):
                     continue
+                if eastasian.CHINESE_IN_KOREAN in (va.label, vb.label) and "Han" in (va.primary, vb.primary):
+                    continue                    # the Korean reading of the characters is compared directly
                 if (va.reduced or vb.reduced) and not _comparable_reduced(va, vb):
                     continue
                 r = self._compare_variants(va, vb, pa.order, pb.order)
@@ -575,6 +592,9 @@ class NameMatcher:
         raw = min(1.0, max(0.0, best.score))
         weighed = self._weigh_chinese(pa, pb, best) if c.use_chinese_model else None
         score, calibration = (weighed, None) if weighed is not None else self._calibrate(raw, best)
+        if c.use_evidence_model and (weighed is None or not c.use_chinese_model):
+            weighed = self._weigh_evidence(pa, pb, best, score)
+            score, calibration = (weighed, None) if weighed is not None else (score, calibration)
         na, nb = pa.norm.number, pb.norm.number
         if na and nb and na != nb and score > c.number_cap and (pa.norm.number_certain or pb.norm.number_certain):
             score = c.number_cap
@@ -598,9 +618,33 @@ class NameMatcher:
         best.notes += chinese.describe(e, odds)
         if chinese.surname_only(e, best):
             best.notes.append(f"nothing links the given names → capped at {c.surname_only_cap:g}")
-            return min(c.surname_only_cap, chinese.to_score(odds, c.threshold))
-        score = chinese.to_score(odds, c.threshold)
+            return min(c.surname_only_cap, chinese.to_score(odds))
+        score = chinese.to_score(odds)
         return max(score, best.score) if odds > 0 else score            # an exact reading stays at 1
+
+    def _weigh_evidence(self, pa, pb, best, calibrated):
+        """Score of two names in any scripts from the learned spellings and the rules, or None when there is no model."""
+        c = self._config
+        if best.exact or not best.variant_a:
+            return None
+        e = evidence.evidence(pa, pb)
+        if e is None:
+            return None
+        odds = evidence.log_odds(evidence.features(e, best, pa, pb, calibrated))
+        best.notes += evidence.describe(e, odds)
+        score = chinese.to_score(odds, 0.5)
+        if odds > 0:                                                    # an exact reading stays at 1
+            score = max(score, best.score)
+        ceiling, why = self._ceiling(pa, pb) if c.use_conflicts else (1.0, "")
+        if best.conflict and ceiling > c.native_cap:
+            ceiling, why = c.native_cap, "each name has a word the other lacks"
+        if ceiling > c.other_root_cap and evidence.other_root(e, best):
+            ceiling, why = c.other_root_cap, "the endings agree, other letters do not"
+        if best.score < ceiling and evidence.different_syllables(pa, pb):
+            ceiling, why = best.score, "different Pinyin syllables"
+        if score > ceiling and why not in "".join(best.notes):
+            best.notes.append(f"{why} → capped at {ceiling:.2g}")
+        return min(score, ceiling)
 
     def _apply_conflicts(self, pa, pb, best):
         """Evidence against a match that averaging over the words would hide."""
@@ -620,24 +664,34 @@ class NameMatcher:
             left_b = [tb[j].text for j in free_b if len(tb[j].text) > 2 and tb[j].text[:5] not in joined_a]
             if left_a and left_b:
                 best.score *= c.conflict_factor
+                best.conflict = True
                 best.notes.append(f"each name has a word the other lacks (“{left_a[0]}” / “{left_b[0]}”) ×{c.conflict_factor:g}")
+        ceiling, why = self._ceiling(pa, pb)
+        if best.score > ceiling:
+            best.score = ceiling
+            best.notes.append(f"{why} → capped at {ceiling:g}")
+
+    def _ceiling(self, pa, pb):
+        """(highest possible score, reason) for names that exclude each other, however similar they are."""
+        c, sim = self._config, self._sim
         fa, fb = pa.norm.filiation, pb.norm.filiation
-        if fa and fb and best.score > c.filiation_cap:
+        if fa and fb:
             (son_a, father_a), (son_b, father_b) = [[Token(translit_word(w) or w) for w in f] for f in (fa, fb)]
             if (sim(son_a, father_b).score >= 0.85 and sim(father_a, son_b).score >= 0.85
                     and max(sim(son_a, son_b).score, sim(father_a, father_b).score) < 0.7):
-                best.score = c.filiation_cap
-                best.notes.append(f"father and son exchanged ({' bin '.join(fa)} vs {' bin '.join(fb)}) → capped at {best.score:g}")
+                return c.filiation_cap, f"father and son exchanged ({' bin '.join(fa)} vs {' bin '.join(fb)})"
         da, db = ({t for t in p.norm.tokens if t.isdigit()} for p in (pa, pb))
-        if da and db and da.isdisjoint(db) and best.score > c.number_cap:
-            best.score = c.number_cap
-            best.notes.append(f"different numbers → capped at {c.number_cap:g}")
+        if da and db and da.isdisjoint(db):
+            return c.number_cap, "different numbers"
+        return 1.0, ""
 
     def _calibrate(self, score, best):
         """Move the script's own operating point onto the global threshold (monotone, so ranking is unchanged)."""
         c = self._config
         if not c.use_script_calibration or score >= 1:
             return score, None
+        if best.variant_a.primary == best.variant_b.primary == "Han" and score <= c.native_cap:
+            return score, None                  # different characters: nothing to make up for
         script = _calibration_script(best.variant_a.norm.raw, best.variant_b.norm.raw)
         if script in ("Hangul", "Han", "Katakana") and not any(
                 t.src == "foreign" and t.kind == _FOREIGN_KIND[script] for v in (best.variant_a, best.variant_b)

@@ -5,6 +5,71 @@ port itself. The third part is the app's own build log: what each stage does, wh
 Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
 not measured again. "This app", "the page" and "browser" there refer to the HTML app.
 
+## Names in every script (version 1.3)
+
+Up to 1.2 only Han, kana, Hangul, Cyrillic, Arabic and Hebrew had learned spellings. All other scripts were transliterated by
+rules and compared as text, and two names in different scripts met in that text. Now there is one method for every pair.
+
+- **Learned spellings for 25 scripts and for foreign Latin alphabets** (`spelling.txt.gz`, `tools/train_spelling.py`): how each
+  letter or letter group of Thai, Georgian, Tamil, Greek, Ethiopic … is written in Latin letters, with probabilities, and a
+  dictionary of frequent words. Polish, Czech, Vietnamese, Latvian, Azerbaijani … names have their own model (`latn`): Džordžs Klūnijs = George Clooney.
+- **Two scripts that are not Latin** are compared through the likely Latin spellings of both sides (Τζορτζ Μπους = জর্জ বুশ goes through
+  George Bush). Han against another script uses the Chinese model of version 1.2 in the same way. Chinese against Latin names is unchanged.
+- **Words are paired freely**, so the order does not matter, and neighbours may be joined. The value of a pair is a log-likelihood
+  ratio: how much better the letters are explained than by chance. Rare words are strong evidence, a shared Maria is weak.
+- **Weighing the evidence** (`evidence_trees.json.gz`, `tools/fit_evidence.py`): 44 figures per pair (total value, worst word, words left
+  over on each side, initials, the score of the rules …) are combined by 400 small decision trees in plain Python. Even odds
+  are the match threshold; the caps for conflicts, numbers and exchanged fathers and sons still apply.
+- **Hard counter-examples.** Different people with one word in common, near-sounding names, and random strangers which an earlier
+  version found alike (12,735 of 461,157 random pairs). Without the last group strangers matched three to four times as often.
+- **Wrong labels.** Wikidata lists maiden names, stage names and pen names. Pairs in which a word on each side has nothing to do
+  with the other name were not used as examples of the same person, or the model learns that a first name is enough.
+- **Pinyin** syllables are never treated as spelling variants: Ma and Mao, Deng and Ding stay two surnames.
+- **Han against Han** compares simplified, traditional and Japanese forms (福沢 = 福澤); another surname is capped at 0.50 (`other_surname_cap`).
+- **Search** uses the most likely Latin spellings of every word as keys.
+- **Bugs fixed:** a one-word alias (Jack) matched everybody called Jack; Korean "-bin" was removed as a particle; a comma in Arabic, Burmese or
+  Chinese writing was not seen as one; Thai titles, Tibetan lineage words and Greek numerals (Β΄) counted as names.
+
+`use_evidence_model` switches the model off.
+
+**Data.** [ParaNames](https://github.com/bltlab/paranames) v2024.05.07.0: names of people from Wikidata (CC0) in over 400 languages
+(Sälevä and Lignos, LREC-COLING 2024). People were divided by a hash of their Wikidata number: 70% for the spellings, 14% to weigh
+the evidence, 8% for development, 8% for the test below. All names of the older test sets were left out as well. The development halves of the
+older test sets were also used to weigh the evidence. Half of the pairs are different people: a third
+of those have the same surname, a third the same first name, a sixth a surname that sounds similar; the rest are random. Names spelled
+exactly as in English were left out.
+
+Held-out result (67,808 pairs, only totals were looked at, three times during the work; threshold 0.85):
+
+| Held-out names | Pairs | Wrong in 1.2 | Wrong now | F1 in 1.2 | F1 now | False matches |
+|---|---|---|---|---|---|---|
+| Other scripts against Latin | 24,226 | 3,253 | 1,037 | 84.6% | 95.6% | 87 → 77 |
+| Foreign Latin alphabets against English | 14,400 | 2,038 | 1,074 | 83.6% | 92.0% | 40 → 33 |
+| Two scripts that are not Latin | 29,182 | 4,088 | 1,299 | 83.8% | 95.4% | 99 → 72 |
+| **all** | 67,808 | 9,379 | 3,410 | 84.1% | 94.7% | 226 → 182 |
+
+Precision rose from 99.1% to 99.4%, recall from 73.0% to 90.5%. No language group got worse.
+
+**Other scripts against Latin** (F1 in % in 1.2 → now): Odia 94→99, Hebrew 97→99, Tajik 97→98, Egyptian Arabic 97→98, Gujarati 95→98, Arabic 97→98, Russian 97→98, Korean 95→98, Telugu 94→98, Persian 91→98, Tamil 93→97, Malayalam 92→97, Bengali 88→97, Armenian 81→97, Kannada 90→97, Ukrainian 95→97, Japanese kanji 97→97, Marathi 86→96, Bulgarian 91→96, Kazakh 95→96, Urdu 83→96, Japanese kana 96→96, Punjabi 89→96, Nepali 89→96, Serbian 90→96, Hindi 89→96, Assamese 52→96, Mongolian 92→95, Macedonian 91→95, Chinese 95→95, Greek 60→95, Georgian 71→95, Pashto 83→94, Belarusian 89→93, Sinhala 56→93, Thai 25→92, Lao 22→91, Tibetan 8→90, Sorani Kurdish 62→90, Khmer 28→90, Yiddish 87→89, Amharic 74→89, Burmese 1→84.
+
+**Foreign Latin alphabets against English** (F1 in % in 1.2 → now): Albanian 98→98, Dutch 91→96, German 91→95, Slovene 93→94, Slovak 85→93, Indonesian 86→93, Lithuanian 70→93, French 87→93, Finnish 89→93, Polish 89→93, Hungarian 87→93, Spanish 87→92, Estonian 88→92, Azerbaijani 79→92, Latvian 57→92, Czech 85→92, Turkish 85→92, Croatian 85→91, Romanian 87→91, Swahili 81→90, Welsh 85→88, Esperanto 73→87, Vietnamese 73→86, Latin 58→84.
+
+**Two scripts that are not Latin** (F1 in % in 1.2 → now): Russian – Armenian 95→99, Arabic – Bengali 94→98, Hindi – Bengali 93→98, Russian – Georgian 91→98, Russian – Bengali 95→98, Armenian – Georgian 78→98, Kannada – Telugu 96→98, Russian – Japanese kana 95→97, Korean – Japanese kana 87→97, Arabic – Persian 94→97, Russian – Korean 89→97, Russian – Ukrainian 97→97, Hindi – Telugu 94→97, Hebrew – Korean 81→97, Hindi – Tamil 83→97, Tamil – Malayalam 84→97, Hindi – Punjabi 91→97, Greek – Armenian 56→97, Arabic – Korean 84→97, Russian – Kazakh 94→96, Arabic – Hebrew 93→96, Bengali – Tamil 82→96, Russian – Persian 93→96, Russian – Arabic 95→96, Bengali – Assamese 54→96, Russian – Serbian 93→96, Tamil – Telugu 86→96, Arabic – Hindi 89→96, Russian – Hebrew 95→96, Russian – Hindi 85→95, Hindi – Urdu 74→95, Russian – Chinese 90→95, Arabic – Urdu 92→95, Persian – Hebrew 89→95, Arabic – Japanese kana 87→95, Hindi – Marathi 92→95, Korean – Japanese kanji 90→94, Hebrew – Greek 71→94, Russian – Greek 63→93, Arabic – Greek 61→93, Japanese kana – Thai 46→93, Chinese – Korean 79→93, Arabic – Chinese 82→92, Chinese – Japanese kana 86→92, Chinese – Hindi 76→92, Korean – Thai 22→91, Chinese – Japanese kanji 61→90, Hebrew – Chinese 79→90, Chinese – Thai 35→87.
+
+On the older held-out sets (20,313 pairs, listed below) wrong decisions fell from 918 to 790: false matches from 193 to 165, missed pairs
+from 725 to 625. The gain is largest for Korean (F1 94.1% to 96.7%), Japanese (95.3% to 96.6%), katakana (95.9% to 96.8%) and the former
+Soviet Union (97.8% to 98.6%). Chinese against Latin names did not change.
+
+**What it costs, and what is left**
+
+- A comparison of two new names takes about 6 ms (2.5 ms before), one name against many about 1.8 ms (0.7 ms).
+- Against 1,500 random strangers a name in another language now has 0.06 false matches; version 1.2 had none in the same check.
+- Karasevich and Kutsevich end alike. For Cyrillic names such pairs go to review when some letters do not fit at all (`other_root_cap`).
+  That costs about 1% of the recall there. Сахарова and Bocharova still match, and so do Korean names one sound apart (김원일, Kim Hong-il).
+- Of the pairs that are still missed, many share no word at all: stage names, married names, pen names, translated titles, wrong labels.
+- Burmese, Lao, Khmer, Amharic and Sinhala were learned from only 400 to a few thousand names. Vietnamese and Latin names are often translated,
+  not transliterated. These groups are the weakest.
+
 ## Chinese names (version 1.2)
 
 Up to 1.1 a Chinese name was turned into one Pinyin or Cantonese reading and compared as text. Now every character has its own

@@ -46,7 +46,7 @@ class Endpoints(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
-        self.matcher = NameMatcher()
+        self.matcher = NameMatcher(use_evidence_model=False)      # the older scores put these pairs in the grey zone
         self.grey = self.matcher.match("Smith, Catherine", "Katherine Smyth")
 
     def test_llm_verdict_cache_and_audit(self):

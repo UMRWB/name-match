@@ -8,8 +8,10 @@ import time
 from typing import Any, NamedTuple
 
 from .chinese import is_chinese, likely_starts
+from .evidence import pieces
 from .foreign import likely_spellings
 from .metrics import dialect_fold, double_metaphone, skeleton
+from .spelling import likely
 
 _COMMON_KEY = 4000          # a key shared by more names than this says little
 
@@ -45,6 +47,14 @@ def blocking_keys(parsed):
             code = double_metaphone(s)[0]
             if code:
                 keys["d:" + code] = None
+    elif parsed.config.use_evidence_model and not parsed.is_organisation:
+        for w in pieces(parsed.norm):
+            for s, less in likely(w.kind, w.native, 5):
+                if less > -4 and len(s) > 1:
+                    keys["p:" + s[:3]] = None
+                    code = double_metaphone(s)[0]
+                    if code:
+                        keys["d:" + code] = None
     for t in tokens:
         spellings = [r.text for r in t.readings]
         if t.fold == "foreign":

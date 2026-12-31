@@ -12,7 +12,20 @@ from .scripts import MAJOR, SCRIPT, primary_script, script_counts, strip_marks
 MAX_TOKENS = 64
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 _BRACKETS = re.compile("[(\\[{（【「『\"“«][^)\\]}）】」』\"”»]*[)\\]}）】」』\"”»]")
-_PARTICLES = re.compile(r"\b(?:a/l|a/p|s/o|d/o|bin|binti|bte|bt)\b", re.I)
+_CSV_QUOTES = re.compile(r'^\s*"((?:[^"]|"")*)"\s*$')
+_COMMAS = str.maketrans({"၊": ",", "،": ",", "、": ",", "།": " ", "။": " "})
+#: Thai writes royal and noble titles together with the name, and "of" (แห่ง) together with the place
+_THAI_TITLE = re.compile(
+    "^(?:สมเด็จพระสันตะปาปา|สมเด็จพระจักรพรรดินี|สมเด็จพระจักรพรรดิ|สมเด็จพระราชินีนาถ|สมเด็จพระราชินี|สมเด็จพระเจ้า|สมเด็จเจ้าฟ้าชาย|"
+    "สมเด็จเจ้าฟ้าหญิง|สมเด็จเจ้าฟ้า|สมเด็จพระ|สมเด็จ|พระเจ้า|พระราชินีนาถ|พระราชินี|พระนาง|จักรพรรดินี|จักรพรรดิ|อาร์ชดัชเชส|อาร์ชดยุก|"
+    "แกรนด์ดัชเชส|แกรนด์ดยุก|ดัชเชส|เจ้าหญิง|เจ้าชาย|ฟาโรห์|สุลต่าน|นักบุญ)(?=[\u0e00-\u0e7f]{3})")
+_GREEK_NUMERALS = dict(zip("Α Β Γ Δ Ε ΣΤ Ζ Η Θ Ι ΙΑ ΙΒ ΙΓ ΙΔ ΙΕ ΙΣΤ".split(),
+                           "I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI".split()))
+_GREEK_NUMBER = re.compile("(?<=[α-ωά-ώς])\\s+(" + "|".join(sorted(_GREEK_NUMERALS, key=len, reverse=True)) + ")(?:[΄'’´ʹ\u0384]| ?\u0301)")
+_THAI = re.compile("[\u0e00-\u0e7f]")
+_THAI_NUMBER = re.compile("ที่\\s*([0-9๐-๙]{1,2})")
+_TIBETAN_LINEAGE = re.compile("^.*[༠-༩]+\u0f0b?(?=[\u0f40-\u0fbc])")            # "Kagyu lama 07 Karma Jigme"
+_PARTICLES = re.compile(r"(?<![-‐‑])\b(?:a/l|a/p|s/o|d/o|bin|binti|bte|bt)\b(?=\s+[^\W\d_])", re.I)      # not the Bin of Jeong Su-bin
 _FILIATION = re.compile(r"([^\W\d_]{3,})\s+(?:bin|ibn|ben|bint|binti|بن|ابن|بنت)\s+([^\W\d_]{3,})", re.I)
 _TITLE = re.compile(
     r"^(?:(?:mr|mrs|ms|miss|mx|dr|prof|professor|sir|dame|madam|mdm|madame|mme|mlle|monsieur|herr|frau|senor|se[nñ]ora|"
@@ -129,7 +142,10 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
     """Clean a raw name and split it into lower-case tokens."""
     raw = "" if raw is None else str(raw)
     notes, aliases, titles = [], [], []
-    nfkc = unicodedata.normalize("NFKC", raw)
+    nfkc = unicodedata.normalize("NFKC", raw).translate(_COMMAS)
+    quoted = _CSV_QUOTES.match(nfkc)
+    if quoted:                                  # a field of a CSV file: "Eddie ""Piolín"" Sotelo"
+        nfkc = quoted.group(1).replace('""', '"')
     s = _INVISIBLE.sub("", nfkc)
 
     def take_alias(m):
@@ -137,6 +153,9 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
         if alias:
             aliases.append(alias)
         return " "
+    def take_thai_title(m):
+        titles.append(m.group())
+        return ""
     s = _BRACKETS.sub(take_alias, s)
     filiation = _FILIATION.search(s)
     if drop_particles:
@@ -144,15 +163,25 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
     if repair_homoglyphs:
         s = mend_homoglyphs(s, notes)
 
-    number, certain, reduced = None, False, ""
+    if use_epithets:                            # Αλέξανδρος Β΄ = Alexander II
+        s = _GREEK_NUMBER.sub(lambda m: " " + _GREEK_NUMERALS[m.group(1)] + " ", s)
+    number, certain, reduced, thai_name, thai_number = None, False, "", "", 0
     if use_epithets:
+        if _THAI.search(s):
+            s = _THAI_TITLE.sub(take_thai_title, s.strip())
+            thai_name = s.partition("แห่ง")[0]
+            s = s.replace("แห่ง", " ")
+            m = _THAI_NUMBER.search(s)
+            if m:
+                s, thai_number = s[:m.start()] + " " + s[m.end():], int(m.group(1))
+        s = _TIBETAN_LINEAGE.sub("", s)
         s, tail = epithets.take_noble_tail(s)
         if tail:
             titles.append(tail)
-        rest, number, certain = epithets.take_number(s.strip())
+        rest, number, certain = (s, thai_number, True) if thai_number else epithets.take_number(s.strip())
         if number:
             notes.append(f"regnal or generational number {number}" + ("" if certain else " (or an initial)"))
-        reduced = epithets.without_epithets(rest) or (rest if number and not certain else "")
+        reduced = _THAI_NUMBER.sub("", thai_name) if thai_name else epithets.without_epithets(rest) or (rest if number and not certain else "")
         if certain:
             s = rest
 

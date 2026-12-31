@@ -257,6 +257,8 @@ def _unspaced_hangul(text, cfg):
     """Modern Chinese names are written by sound and without a space: 저우리치 = Chow | Richie, 루쉰 = Lu | Xun."""
     for cut in range(1, min(3, len(text))):
         toks = [_word_token("hang", text[:cut], cfg), _word_token("hang", text[cut:], cfg)]
+        if any(len(t.text) < 2 for t in toks):          # a letter left over by the model is not an initial
+            continue
         label = "Hangul by sound" if text[0] in core()["koSurnames"] else "Hangul by sound (not a Korean surname)"
         yield f"{label} {text[:cut]}|{text[cut:]}", Transliteration.with_roles(toks[:1], toks[1:], log=[LogEntry(
             text, " | ".join(t.text for t in toks), "foreign name written by sound, family-first")])
