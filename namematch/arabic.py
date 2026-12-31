@@ -308,6 +308,7 @@ _TITLE = frozenset("""sheikh shaykh shaikh sheik cheikh scheich sayyid sayed sye
 imam emir amir ayatollah mullah maulana mawlana moulana mirza mir prince king caliph sharif sherif shah of the hazrat qari hafiz agha aga effendi efendi
 ustad dr sir von van de ii iii iv i v al el""".split())
 MAX_UNITS = 8
+_FOREIGN = re.compile("[Α-ϡЀ-ҁҊ-ԯԱ-Ֆա-և\u05d0-\u05eaअ-ह\u0e01-\u0e2e\u3041-\u3096\u30a1-\u30fa\u4e00-\u9fff\uac00-\ud7a3]")
 _OTHER_LETTERS = re.compile("[ەێۆڕڵېۍټډړښځڅ]")           # Kurdish writes vowels, Pashto has sounds of its own
 
 
@@ -414,6 +415,8 @@ def features(a, b, score, calibrated, odds, numbers):
 
 def pair(raw_a, raw_b):
     """The readings of two Arabic names that this module can judge, or None."""
+    if any(not r.isascii() and "(" not in r and _FOREIGN.search(r) for r in (raw_a, raw_b)):
+        return None                             # neither Latin nor Arabic letters: no need to read the other name
     if raw_a > raw_b:                           # one fixed order, so that a swap of the names changes nothing
         raw_a, raw_b = raw_b, raw_a
     a = read(raw_a)

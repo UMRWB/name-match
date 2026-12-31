@@ -37,6 +37,7 @@ class OriginalDecisions(unittest.TestCase):
         ("આનંદ કૃષ્ણ", "Anand Bhate"): "no_match",
         ("金·比兹利", "Kim Wilde"): "no_match",
         ("Rémi Amieux", "A. R. Menon"): "no_match",
+        ("अनिता सोरफ", "Anaita Shroff Adajania"): "review",      # one person, was missed
         ("పూజా చోప్రా", "Deepak Chopra"): "no_match",
         ("రాజ్ కన్వర్", "Raj Thackeray"): "no_match",
         ("ਅਭਿਮਨਿਊ ਸਿੰਧੂ", "Pusarla Venkata Sindhu"): "no_match",

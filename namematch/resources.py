@@ -52,7 +52,7 @@ class Table:
     def get(self, key, default=None):
         key = key.encode("utf-8")
         block = bisect_right(self._keys, key) - 1
-        if block < 0:
+        if block < 0 or b" " in key or b"\n" in key:
             return default
         at = self._data.find(b"\n" + key + b" ", self._starts[block], self._starts[block + 1] + len(key) + 2)
         if at < 0:
@@ -70,7 +70,7 @@ class Table:
         return self.get(key) is not None
 
     def __len__(self):
-        return self._data.count(b"\n") - 1
+        return self._data.count(b"\n") - 1 if self._keys else 0
 
     def items(self):
         for line in self._data.decode("utf-8").split("\n"):

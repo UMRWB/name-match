@@ -17,7 +17,7 @@ from .foreign import likely_spellings
 from .metrics import dialect_fold, double_metaphone, jaro, jaro_winkler, skeleton
 from .spelling import likely
 
-CANDIDATES = 60             # names scored per query, unless told otherwise
+CANDIDATES = 100            # names scored per query, unless told otherwise
 _WIDER = 200                # names that share most keys with the query; the most similar of them are scored
 _COMMON = 0.05              # a key that a larger share of the names has says little, and is not looked up in long lists
 _SHORT = 400                # keys with no more names than this are always looked up

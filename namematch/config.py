@@ -110,7 +110,7 @@ class Config:
     use_phonetic: bool = _flag(True, "Phonetic fallback (Double Metaphone)")
     use_dialect_fold: bool = _flag(True, "Dialect-fold rule")
     drop_particles: bool = _flag(True, "Drop bin / binti / a/l particles")
-    use_name_pack: bool = _flag(True, "Name reference pack (Wikidata / rigour equivalence classes, 157k names)")
+    use_name_pack: bool = _flag(True, "Name reference pack (Wikidata / rigour equivalence classes; only spellings that the learned models do not link)")
     use_slavic: bool = _flag(True, "Cyrillic: multi-system romanisation alternates + Slavic name equivalents")
     use_patronymics: bool = _flag(True, "Patronymic awareness (set aside, conflicts capped)")
     repair_homoglyphs: bool = _flag(True, "Repair mixed Latin/Cyrillic look-alike letters")

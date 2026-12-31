@@ -406,6 +406,19 @@ def log_odds(values):
     return run_trees(_trees(), values)
 
 
+#: added to the log-odds of names in two scripts: chance makes them alike less often than two names in Latin letters
+TWO_SCRIPTS = 0.6
+
+
+def two_scripts(e):
+    """Whether the names are in two scripts, no initial takes the place of a word, and neither is a Korean name in Hangul.
+
+    Korean names have few syllables and are often alike.
+    """
+    korean = any(side[0].kind == "hang" and sum(len(p.native) for p in side) <= 4 for side in (e.a, e.b))
+    return e.a[0].kind != e.b[0].kind and not korean and all(p.letters > 1 for p in e.pairs)
+
+
 def describe(e, odds):
     """Readable notes on the evidence behind the score."""
     def text(words, used):
