@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
-from . import chinese, eastasian, evidence, foreign, organisation
+from . import arabic, chinese, eastasian, evidence, foreign, organisation
 from .config import ORDERS, Config
 from .metrics import jaro_winkler
 from .normalize import normalize
@@ -124,6 +124,7 @@ class Alignment:
     swapped: bool = False
     exact: bool = False
     homophones: bool = False
+    odds: float = 0.0               # what the general model says
     conflict: bool = False          # each name has a word that the other lacks
     notes: list = field(default_factory=list)
     variant_a: Optional[Variant] = None
@@ -595,6 +596,8 @@ class NameMatcher:
         if c.use_evidence_model and (weighed is None or not c.use_chinese_model):
             weighed = self._weigh_evidence(pa, pb, best, score)
             score, calibration = (weighed, None) if weighed is not None else (score, calibration)
+            if weighed is not None and c.use_arabic_model:
+                score = self._weigh_arabic(pa, pb, best, score)
         na, nb = pa.norm.number, pb.norm.number
         if na and nb and na != nb and score > c.number_cap and (pa.norm.number_certain or pb.norm.number_certain):
             score = c.number_cap
@@ -631,6 +634,7 @@ class NameMatcher:
         if e is None:
             return None
         odds = evidence.log_odds(evidence.features(e, best, pa, pb, calibrated))
+        best.odds = odds
         best.notes += evidence.describe(e, odds)
         score = chinese.to_score(odds, 0.5)
         if odds > 0:                                                    # an exact reading stays at 1
@@ -642,6 +646,19 @@ class NameMatcher:
             ceiling, why = c.other_root_cap, "the endings agree, other letters do not"
         if best.score < ceiling and evidence.different_syllables(pa, pb):
             ceiling, why = best.score, "different Pinyin syllables"
+        if score > ceiling and why not in "".join(best.notes):
+            best.notes.append(f"{why} → capped at {ceiling:.2g}")
+        return min(score, ceiling)
+
+    def _weigh_arabic(self, pa, pb, best, score):
+        """The score of two names of Arabic origin; other names keep the one they have."""
+        c, readings = self._config, arabic.pair(pa.norm.raw, pb.norm.raw)
+        if not readings:
+            return score
+        odds = arabic.log_odds(arabic.features(*readings, best.score, score, best.odds, _numbers(pa, pb)))
+        best.notes += arabic.describe(*readings, odds)
+        ceiling, why = self._ceiling(pa, pb) if c.use_conflicts else (1.0, "")
+        score = chinese.to_score(odds, 0.5)
         if score > ceiling and why not in "".join(best.notes):
             best.notes.append(f"{why} → capped at {ceiling:.2g}")
         return min(score, ceiling)
@@ -727,6 +744,12 @@ class NameMatcher:
 
 def _patronymics_present(ta, tb):
     return any(_patronymic(t) for t in ta) or any(_patronymic(t) for t in tb)
+
+
+def _numbers(pa, pb):
+    """1 for the same regnal or generational number, -1 for different ones, 0.5 when only one name has one, 0 without any."""
+    x, y = pa.norm.number, pb.norm.number
+    return 0.0 if not x and not y else 1.0 if x == y else -1.0 if x and y else 0.5
 
 
 def _comparable_reduced(va, vb):

@@ -97,7 +97,7 @@ during development:
 
 | | Port of the original app | Now |
 |---|---|---|
-| Wrong decisions | 2,222 (10.9%) | 790 (3.9%) |
+| Wrong decisions | 2,222 (10.9%) | 787 (3.9%) |
 | Precision | 97.7% | 98.1% |
 | Recall | 78.3% | 93.4% |
 
@@ -109,13 +109,27 @@ Half of them are different people, most of those with the same surname, first na
 
 | Held-out names | Pairs | Wrong in 1.2 | Wrong now | F1 in 1.2 | F1 now |
 |---|---|---|---|---|---|
-| Other scripts against Latin (Greek, Thai, Hindi, Georgian, Arabic, Korean …) | 24,226 | 3,253 | 1,037 | 84.6% | 95.6% |
-| Foreign Latin alphabets against English (Latvian, Vietnamese, Turkish …) | 14,400 | 2,038 | 1,074 | 83.6% | 92.0% |
+| Other scripts against Latin (Greek, Thai, Hindi, Georgian, Arabic, Korean …) | 24,226 | 3,253 | 1,036 | 84.6% | 95.6% |
+| Foreign Latin alphabets against English (Latvian, Vietnamese, Turkish …) | 14,400 | 2,038 | 1,070 | 83.6% | 92.0% |
 | Two scripts that are not Latin (Russian and Arabic, Chinese and Thai …) | 29,182 | 4,088 | 1,299 | 83.8% | 95.4% |
-| **all** | 67,808 | 9,379 | 3,410 | 84.1% | 94.7% |
+| **all** | 67,808 | 9,379 | 3,405 | 84.1% | 94.7% |
 
 Precision is 99.4%, recall 90.5%. The weakest languages are Burmese and Latin (84%), Vietnamese (86%), Esperanto (87%) and Welsh (88%).
 Many of the missed pairs share no word: stage names, married names, translated titles, wrong labels.
+
+Arabic names were also measured on a harder set of their own: 10,956 held-out pairs. In the last group every word of a name was replaced
+by another spelling of it, and in half of the pairs one word was exchanged for another Arabic name, often one with the same consonants
+(Hussein and Hassan, Omar and Amr).
+
+| Arabic names | Pairs | Wrong in 1.3 | Wrong now | F1 in 1.3 | F1 now | False matches |
+|---|---|---|---|---|---|---|
+| English against other Latin spellings (Khalid = Chalid), namesakes | 2,956 | 326 | 268 | 87.7% | 90.0% | 16 → 4 |
+| Latin against Arabic letters | 4,000 | 124 | 88 | 96.9% | 97.8% | 32 → 9 |
+| Respelled word by word (Abdelrahman El-Sayed = Abd al-Rahman al-Sayyid) | 4,000 | 848 | 309 | 80.7% | 92.4% | 544 → 123 |
+| **all** | 10,956 | 1,298 | 665 | 88.2% | 93.8% | 592 → 136 |
+
+Spellings that stand for two names (Hamid is حميد or حامد) go to review. Many of the pairs that are still missed are other names of the
+person: a title, a nickname, a father's name that only one side has.
 
 Chinese names were also measured on a harder set of their own: 10,000 held-out pairs, half of them different people, many of
 those with the same surname or first name.
@@ -138,7 +152,7 @@ The bundled samples are easier or known to the matcher, so expect lower figures 
 | tamga sample (Cyrillic, Central Asia) | 600 | 97.5% | 98.3% | 97.9% |
 | Wikidata sample (15 language groups) | 1,969 | 96.7% | 96.7% | 96.7% |
 
-A comparison of two new names takes about 6 ms, one name against many about 2 ms each, and the data files load in under a second on
+A comparison of two new names takes 6 to 7 ms, one name against many about 2 ms each, and the data files load in under a second on
 first use. `screen` scores only names that
 share a phonetic key with the query; `--brute-force` scores everything.
 
@@ -158,7 +172,7 @@ The files in `namematch/data` are derived from these sources and stay under thei
 | [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) (EDRDG) | Japanese name readings | CC BY-SA 4.0 |
 | [Unihan](https://www.unicode.org/reports/tr38/) | Han readings | Unicode licence |
 | [Wikidata](https://www.wikidata.org) labels | names in Arabic, Hebrew, Cyrillic, Han, katakana, Hangul, partly through [NETransliteration](https://github.com/steveash/NETransliteration-COLING2018); test sample | CC0 |
-| [ParaNames](https://github.com/bltlab/paranames) (Sälevä and Lignos, LREC-COLING 2024; from Wikidata) | spelling of names in 25 scripts and in foreign Latin alphabets | data CC0, code MIT |
+| [ParaNames](https://github.com/bltlab/paranames) (Sälevä and Lignos, LREC-COLING 2024; from Wikidata) | spelling of names in 25 scripts and in foreign Latin alphabets, Latin spellings of Arabic names | data CC0, code MIT |
 | [tamga-benchmark](https://github.com/alibek-git/tamga-benchmark) | test sample; Wikidata snapshot (CC0) for Cyrillic | CC BY 4.0 |
 | [double-metaphone](https://github.com/words/double-metaphone) | algorithm | MIT |
 | [nicknames](https://github.com/carltonnorthern/nicknames), [pypinyin](https://github.com/mozillazg/python-pinyin), [ToJyutping](https://github.com/CanCLID/ToJyutping), [OpenCC](https://github.com/BYVoid/OpenCC), [anyascii](https://github.com/anyascii/anyascii) | nicknames, Han readings, character folding, transliteration | see the projects |

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 import namematch
-from namematch import Config, NameMatcher
+from namematch import Config, NameMatcher, arabic
 from namematch.foreign import likely_spellings, model_score
 from namematch.metrics import double_metaphone, jaro_winkler
 from namematch.resources import samples
@@ -165,6 +165,60 @@ class EveryScript(unittest.TestCase):
         for query, name in [("Τζορτζ Μπους", "George Bush"), ("Džeimss Dīns", "James Dean"), ("Lưu Kiếm Phong", "Liu Jianfeng"),
                             ("บารัก โอบามา", "Barack Obama")]:
             self.assertEqual(index.search(query).hits[0].name, name)
+
+
+class ArabicNames(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = NameMatcher()
+
+    def decisions(self, decision, pairs):
+        for a, b in pairs:
+            with self.subTest(a=a, b=b):
+                r = self.m.match(a, b)
+                self.assertEqual(r.decision, decision, r.best.notes)
+                self.assertEqual(r.score, self.m.score(b, a))
+
+    def test_spellings_of_one_name(self):
+        self.decisions("match", [
+            ("Abdelrahman El-Sayed", "Abd al-Rahman al-Sayyid"), ("Mohammed Hussein", "Muhammad Husayn"), ("Muammar Gaddafi", "Moammar al-Qadhafi"),
+            ("Zine El Abidine Ben Ali", "Zayn al-Abidin bin Ali"), ("Hassan Nasrallah", "Hasan Nasr Allah"), ("Jamal Khashoggi", "Gamal Kashoggi"),
+            ("Ahmed Al-Sharif", "Ahmad Cherif"), ("Mahmoud Ahmadinejad", "Mahmood Ahmadinezhad"), ("ʻAbd al-Laṭīf ʻUthmān", "Abdellatif Othman")])
+
+    def test_foreign_alphabets(self):
+        self.decisions("match", [("Waleed Al-Husseini", "Velid el-Hüseyni"), ("Khalid bin Faisal", "Chalid ibn Faisal")])
+
+    def test_arabic_letters(self):
+        self.decisions("match", [("Yasser Arafat", "ياسر عرفات"), ("Gaafar Nimeiry", "جعفر النميري"), ("Abdelkader Ilyas", "عبد القادر إلياس")])
+
+    def test_words_that_only_look_alike(self):
+        self.decisions("no_match", [("Mohammed Hussein", "Mohammed Hassan"), ("Omar Said", "Amr Saeed"), ("Ali Khalil", "Ali Khaled"),
+                                    ("Abdullah Ahmed", "Abdulrahman Ahmed"), ("Samir Nasri", "Samira Nasri")])
+
+    def test_an_ambiguous_spelling_is_left_to_a_person(self):
+        self.decisions("review", [("Hamid Karimi", "Hamed Karami")])       # Hamid is حميد or حامد
+
+    def test_units(self):
+        for name, units in [("Abd al-Rahman ibn Khalid", ("abdrahman", "khalid")), ("Abdurrahman Khalid", ("abdrahman", "khalid")),
+                            ("Nour el-Din Abu Bakr", ("nourdin", "abubakr")), ("Noureddine Aboubakr", ("nourdin", "abubakr")),
+                            ("Abdullah II", ("abdallah",))]:
+            with self.subTest(name=name):
+                self.assertEqual(arabic.read(name).units, units)
+
+    def test_other_names_are_left_alone(self):
+        for a, b in [("Ma Yan", "Ma Yin"), ("Maria Silva", "Mario Silva"), ("Ali Hassan", "Ali"), ("A. Hassan", "Ali Hassan"), ("علي حسن", "علي حسين")]:
+            with self.subTest(a=a, b=b):
+                self.assertIsNone(arabic.pair(a, b))
+        # Halla is an Arabic word, too, so this pair is judged here; the other word must still count
+        self.assertLess(self.m.score("Halla Jónsdóttir", "Halla Tómasdóttir"), 0.85)
+
+    def test_regnal_numbers_still_count(self):
+        self.assertLess(self.m.score("Abdullah Hassan I", "Abdallah Hasan II"), 0.85)
+
+    def test_explanation_and_switch(self):
+        notes = " ".join(self.m.match("Mohammed Hussein", "Muhammad Husayn").best.notes)
+        self.assertIn("hussein=husayn (حسين)", notes)
+        self.assertNotIn("Arabic evidence", " ".join(NameMatcher(use_arabic_model=False).match("Mohammed Hussein", "Muhammad Husayn").best.notes))
 
 
 class ChineseNames(unittest.TestCase):

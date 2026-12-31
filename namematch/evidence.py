@@ -15,7 +15,7 @@ from . import chinese, spelling
 from .eastasian import initial_sound_law
 from .metrics import jaro_winkler
 from .normalize import fold_text
-from .resources import cjk_pack, read_data
+from .resources import cjk_pack, read_data, run_trees
 from .similarity import nicknames
 from .spelling import JOINED, Piece, compare, surprise
 from .tables import PARTICLES, PREFIXES
@@ -392,13 +392,7 @@ def _trees():
 
 def log_odds(values):
     """Log-odds that the pair is the same name (sum of small decision trees)."""
-    total, trees = _trees()
-    for tree in trees:                          # node: [feature, threshold, left, right], leaf: number
-        node = tree
-        while type(node) is list:
-            node = node[2] if values[node[0]] <= node[1] else node[3]
-        total += node
-    return total
+    return run_trees(_trees(), values)
 
 
 def describe(e, odds):

@@ -5,6 +5,55 @@ port itself. The third part is the app's own build log: what each stage does, wh
 Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
 not measured again. "This app", "the page" and "browser" there refer to the HTML app.
 
+## Arabic names in Latin letters (version 1.4)
+
+Hussein, Husayn, Hossain and Hüseyin are one Arabic word, Hassan is another. The letters alone hardly show that, so up to 1.3 a respelled
+name often fell short and a name with the same consonants often matched.
+
+- **A dictionary in both directions** (`arabic.txt.gz`, `tools/train_arabic.py`): which Arabic words a Latin spelling stands for, with
+  probabilities: 12,700 words, 24,800 spellings. Two spellings agree when they stand for the same word. Rare spellings borrow from close ones
+  (Ruqayyah, Ruqaya), regional letters are exchanged (Cherif, Sherif; Djamal, Gamal), and unknown ones are read by the letter model of 1.3.
+- **Names are divided into units** first: Abd al-Rahman, Abdel Rahman and Abdurrahman are one, and so are Nour el-Din and Noureddine, Abu Bakr
+  and Aboubakr. Articles, bin, ibn, ben and ould are left out. German, Hungarian, Turkish, Azerbaijani … letters are read as what they stand for.
+- **Weighing the evidence** (`arabic_trees.json.gz`, `tools/fit_arabic.py`): 34 figures per pair, among them the scores of the rules and of
+  the general model, combined by 300 small trees. For spellings that the dictionary lacks the general model keeps a fifth of the vote.
+- **When it applies:** both names are of Arabic origin (at least 0.4 on a scale of 0 to 1, from how much more frequent the words are
+  among Arabic names), at least one is in Latin letters, there are no initials, and it is not one word against several. Two names in Arabic letters
+  are compared as before. Caps for numbers and exchanged fathers and sons still apply; the cap for "each name has a word the other
+  lacks" does not, because it held Yahya and Yehia at 0.80.
+
+`use_arabic_model` switches the model off.
+
+**Data.** ParaNames, with the same division of the people as in version 1.3: the dictionary from 70%, the weights from 14%, 8% for development, 8% for the
+test. Names of all evaluation sets were left out. The groups are: the same person in another Latin language; Latin against Arabic letters; and
+names in which every word was respelled as other people with the same Arabic word spell it. The other people are a mix of shared
+words and of names with one word exchanged, often for one with the same consonants. The respelled group is therefore partly
+artificial, and a few of its "different" pairs are really the same name (Ezz al-Din, Izz al-Din).
+
+Held-out result (10,956 pairs, only totals were looked at, twice after the baseline; threshold 0.85):
+
+| Held-out names | Pairs | Wrong in 1.3 | Wrong now | F1 in 1.3 | F1 now | False matches | Missed |
+|---|---|---|---|---|---|---|---|
+| English against other Latin spellings | 2,944 | 326 | 268 | 87.7% | 90.0% | 16 → 4 | 310 → 264 |
+| People with the same name | 12 | 0 | 0 | 100% | 100% | 0 | 0 |
+| Latin against Arabic letters | 4,000 | 124 | 88 | 96.9% | 97.8% | 32 → 9 | 92 → 79 |
+| Respelled word by word | 4,000 | 848 | 309 | 80.7% | 92.4% | 544 → 123 | 304 → 186 |
+| **all** | 10,956 | 1,298 | 665 | 88.2% | 93.8% | 592 → 136 | 706 → 529 |
+
+The other held-out sets hardly changed: 3,410 → 3,405 wrong of the 67,808 pairs in every script, and 790 → 787 of the older 20,313.
+Of 60,000 pairs of different people with Arabic names 9 matched in 1.3 and 1 matches now.
+
+The bundled dictionary was made again from all names, the test names included, so these figures are for names it has not seen.
+
+**What it costs, and what is left**
+
+- A comparison of two new Arabic names takes about 6 ms instead of 3 ms, other new names 6.5 ms instead of 5.6 ms on average.
+- Hamid is حميد or حامد: such pairs go to review. Turkish final letters are not undone: Halit is not recognised as Khalid (it goes to review).
+- Of the pairs that are still missed, many differ in content: a title, a nickname, a father's name on one side, a wrong label.
+- A word that is Arabic and something else as well (Halla, an Icelandic name) can bring a name here that is not Arabic. The held-out
+  sets of 1.3 have 117 such uncertain Latin pairs: 14 were wrong before, 13 are now.
+- Pashto and Kurdish in their own letters stay with the general model; the dictionary made them worse.
+
 ## Names in every script (version 1.3)
 
 Up to 1.2 only Han, kana, Hangul, Cyrillic, Arabic and Hebrew had learned spellings. All other scripts were transliterated by

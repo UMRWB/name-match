@@ -9,6 +9,8 @@ These scripts are not needed to use namematch. They need only the standard libra
     python tools/train_spelling.py grek names.tsv grek.txt                       # once per script, and latn
     python tools/build_spelling.py latin_names.txt namematch/data/spelling.txt.gz *.txt
     python tools/fit_evidence.py labelled_pairs.json namematch/data/evidence_trees.json.gz
+    python tools/train_arabic.py names.tsv namematch/data/arabic.txt.gz
+    python tools/fit_arabic.py labelled_pairs.json namematch/data/arabic_trees.json.gz
     python tools/build_organisation_data.py /path/to/rigour/resources/names
 
 `train_transliteration.py` learns a letter model and a word dictionary from lines of `Latin name <TAB> native name`. The bundled
@@ -31,3 +33,8 @@ for `fit_evidence.py`, 8% for development and 8% for the final test. All names o
 `fit_evidence.py` learns how to weigh that evidence from a JSON list of `[name, name, 1 or 0]`. Besides pairs of the same and of
 different people it needs names in which one word was exchanged for that of someone else, otherwise a shared first name counts too
 much. A fourth value is the weight of a pair (5 for strangers that an earlier version found alike). It takes about 30 minutes.
+
+`train_arabic.py` learns which Arabic words each Latin spelling stands for, from lines of `name in Arabic letters <TAB> Latin name <TAB>
+weight` (names in ParaNames, the same division of the people as above; it takes seconds and needs `spelling.txt.gz`). `fit_arabic.py`
+learns how to weigh that evidence, in about two minutes, from the same kind of list as `fit_evidence.py`. Its people must be left out of
+the dictionary; for the bundled file the dictionary was made again from all names afterwards.

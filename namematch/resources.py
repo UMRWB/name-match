@@ -12,6 +12,16 @@ from functools import lru_cache
 from importlib import resources as _res
 
 
+def run_trees(model, values):
+    """Sum of small decision trees; model: (start, trees), node: [feature, threshold, left, right], leaf: number."""
+    total, trees = model
+    for node in trees:
+        while type(node) is list:
+            node = node[2] if values[node[0]] <= node[1] else node[3]
+        total += node
+    return total
+
+
 def read_data(name):
     return gzip.decompress((_res.files("namematch") / "data" / (name + ".gz")).read_bytes()).decode("utf-8")
 
