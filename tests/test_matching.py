@@ -18,9 +18,9 @@ class OriginalDecisions(unittest.TestCase):
         ("एस.सी. मारक", "S.C. Marak"): "match",                              # initials were taken for a company form
         ("ਕੈਖੁਸਰੋ ਦਾਦਾਭਾਈ ਸੇਠਨਾ", "K. D. Sethna"): "match",
         ("ஏ. இலட்சுமணசுவாமி முதலியார்", "A. G. Mohan"): "review",
-        ("歐陽志明", "Wang Weiming"): "review",                               # the learned models are a little more lenient
-        ("オスカー・フェルツマン", "Vladimir Feltsman"): "review",
-        ("卡洛斯·卡尼塞罗·吉梅内斯·德·阿兹卡拉特", "Manuel Azcárate"): "review",
+        ("歐陽志明", "Wang Weiming"): "review",
+        ("オスカー・フェルツマン", "Vladimir Feltsman"): "review",              # the learned models are a little more lenient
+        ("金·比兹利", "Kim Wilde"): "no_match",                                # other people: every character is weighed now
     }
 
     def test_same_decisions(self):
@@ -64,6 +64,59 @@ class LearnedTransliteration(unittest.TestCase):
         index = self.m.index(["Simon Callow", "Petey Greene", "Winston Churchill", "Minsk Wheel Tractor Plant JSC"])
         for query, name in (("وينستون تشرشل", "Winston Churchill"), ("Минский завод колесных тягачей", "Minsk Wheel Tractor Plant JSC")):
             self.assertEqual(index.search(query, top=1).hits[0].name, name)
+
+
+class ChineseNames(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = NameMatcher()
+
+    def test_dialects(self):
+        for a, b in [("Quah Kim Song", "柯金松"), ("Tay Eng Soon", "郑永顺"), ("Ong Teng Cheong", "王鼎昌"),
+                     ("Goh Chok Tong", "吴作栋"), ("Lee Hsien Loong", "李顯龍"), ("Chan Kong Sang", "陳港生"),
+                     ("Patrick Wong Chun Sing", "黃俊升")]:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(self.m.match(a, b).decision, "match")
+                self.assertEqual(self.m.score(a, b), self.m.score(b, a))
+
+    def test_unseen_dialect_spelling_is_left_to_a_person(self):
+        self.assertEqual(self.m.match("Khaw Boon Wan", "许文远").decision, "review")       # Khaw = 许 is not in the training names
+
+    def test_western_names(self):
+        for a, b in [("William Gladstone", "威廉·格萊斯頓"), ("Emmanuel Macron", "馬克龍"), ("Donald Trump", "唐納德·川普"),
+                     ("Angela Merkel", "安格拉·默克爾")]:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(self.m.match(a, b).decision, "match")
+
+    def test_other_people(self):
+        for a, b in [("Lee Kuan Yew", "李顯龍"), ("Tan Ah Kow", "陈嘉庚"), ("Li Wei", "王伟"),
+                     ("Kim Wilde", "金·比兹利")]:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(self.m.match(a, b).decision, "no_match")
+
+    def test_a_shared_surname_is_not_enough(self):
+        # Sandy Lam is 林憶蓮, but nothing in the names says so: Peter Lam would score the same
+        r = self.m.match("Sandy Lam", "林憶蓮")
+        self.assertLessEqual(r.score, 0.6)
+        self.assertTrue(any("nothing links the given names" in n for n in r.best.notes))
+
+    def test_surnames_that_are_also_legal_forms(self):
+        for name in ("Ong Teng Cheong", "Ngo Dinh Diem", "Chan Chun-pao", "ONG TENG CHEONG"):
+            self.assertFalse(self.m.parse(name).is_organisation, name)
+        self.assertTrue(self.m.parse("PAO Rosneft").is_organisation)
+
+    def test_switch(self):
+        self.assertLess(NameMatcher(use_chinese_model=False).score("Quah Kim Song", "柯金松"), 0.65)
+
+    def test_search_knows_dialect_and_western_spellings(self):
+        index = self.m.index(["Nguyễn Thị Duệ", "Quah Kim Song", "Paweł Pawlikowski", "Pierre Valentin", "Wang Wei"])
+        for query, name in (("柯金松", "Quah Kim Song"), ("阮氏睿", "Nguyễn Thị Duệ"), ("华朗廷", "Pierre Valentin")):
+            self.assertEqual(index.search(query, top=1).hits[0].name, name)
+
+    def test_odd_input(self):
+        for text in ("·", "王", "王·", "·王·", "李" * 500, "王 A.", "陛下", "王伟·"):
+            for other in ("W", "Wang", "-", "a-b " * 200):
+                self.assertTrue(0 <= self.m.score(text, other) <= 1)
 
 
 class NumbersAndEpithets(unittest.TestCase):

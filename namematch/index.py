@@ -7,6 +7,7 @@ import re
 import time
 from typing import Any, NamedTuple
 
+from .chinese import is_chinese, likely_starts
 from .foreign import likely_spellings
 from .metrics import dialect_fold, double_metaphone, skeleton
 
@@ -38,6 +39,12 @@ def blocking_keys(parsed):
         organisation = parsed.as_organisation()
         tokens += organisation.tokens
         keys.update(dict.fromkeys("c:" + c for c in organisation.concepts if c and c != "#"))
+    if parsed.config.use_chinese_model and is_chinese(parsed.norm):
+        for s in likely_starts(parsed.norm.tokens):
+            keys["p:" + s[:3]] = None
+            code = double_metaphone(s)[0]
+            if code:
+                keys["d:" + code] = None
     for t in tokens:
         spellings = [r.text for r in t.readings]
         if t.fold == "foreign":

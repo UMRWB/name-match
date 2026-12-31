@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
-from . import eastasian, foreign, organisation
+from . import chinese, eastasian, foreign, organisation
 from .config import ORDERS, Config
 from .metrics import jaro_winkler
 from .normalize import normalize
@@ -322,7 +322,7 @@ class NameMatcher:
         groups = []                             # "王伟 Wang Wei" -> one group per script
         for t in norm.tokens:
             script = primary_script(script_counts(t))
-            if groups and (groups[-1][0] == script or t.isdigit()):      # a number is not a script of its own
+            if groups and (groups[-1][0] == script or t.isdigit() or t == "·"):     # not scripts of their own
                 groups[-1][1].append(t)
             else:
                 groups.append((script, [t]))
@@ -573,12 +573,34 @@ class NameMatcher:
         if c.use_conflicts and best.score > 0.8 and not best.exact and best.variant_a:
             self._apply_conflicts(pa, pb, best)
         raw = min(1.0, max(0.0, best.score))
-        score, calibration = self._calibrate(raw, best)
+        weighed = self._weigh_chinese(pa, pb, best) if c.use_chinese_model else None
+        score, calibration = (weighed, None) if weighed is not None else self._calibrate(raw, best)
         na, nb = pa.norm.number, pb.norm.number
         if na and nb and na != nb and score > c.number_cap and (pa.norm.number_certain or pb.norm.number_certain):
             score = c.number_cap
             best.notes.append(f"different regnal or generational numbers ({na} vs {nb}) → capped at {c.number_cap:g}")
         return MatchResult(pa, pb, score, raw, self.decide(score), best, _fired_rules(best), calibration=calibration)
+
+    def _weigh_chinese(self, pa, pb, best):
+        """Score of a Chinese name against a Latin one from all evidence, or None when the model does not apply."""
+        c = self._config
+        if best.exact or not best.variant_a:
+            return None
+        if chinese.is_chinese(pa.norm) and pb.norm.primary == "Latin":
+            e = chinese.evidence(pa, pb)
+        elif chinese.is_chinese(pb.norm) and pa.norm.primary == "Latin":
+            e = chinese.evidence(pb, pa)
+        else:
+            return None
+        if e is None:
+            return None
+        odds = chinese.log_odds(chinese.features(e, best))
+        best.notes += chinese.describe(e, odds)
+        if chinese.surname_only(e, best):
+            best.notes.append(f"nothing links the given names → capped at {c.surname_only_cap:g}")
+            return min(c.surname_only_cap, chinese.to_score(odds, c.threshold))
+        score = chinese.to_score(odds, c.threshold)
+        return max(score, best.score) if odds > 0 else score            # an exact reading stays at 1
 
     def _apply_conflicts(self, pa, pb, best):
         """Evidence against a match that averaging over the words would hide."""

@@ -24,6 +24,7 @@ _SUFFIX = re.compile(r"(?:\s+|,\s*)(?:jr|sr|ii|iii|iv|phd|md|esq|dds|mba|cpa)\.?
 _HAN_TITLE = re.compile("(先生|女士|小姐|博士|教授|老师|老師|医生|醫生|经理|經理|太太|同志|天皇|内親王|親王|皇女|上皇|法皇)$")
 _ARABIC_TITLE = re.compile(r"^(السيد|السيدة|الدكتور|الدكتورة|الشيخ|الأستاذ|الاستاذ)\s+")
 _APOSTROPHES = re.compile("[’‘`´']")
+_HAN_DOT = re.compile("(?<=[\u3400-\u9fff])\\s*[.∙•・]\\s*(?=[\u3400-\u9fff])")
 _DOTS = re.compile("[·・•‧]")
 _DIGIT_IN_WORD = re.compile(r"(?<=[A-Za-z])[013459](?=[A-Za-z])")           # Sech1n; not "wei2" or "3rd"
 _DIGIT_LETTERS = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "9": "g"}
@@ -183,6 +184,7 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
         s = _HAN_TITLE.sub(take_title, s)
 
     s = _APOSTROPHES.sub("", fold_text(s))              # o'brien -> obrien, ch'en -> chen
+    s = _HAN_DOT.sub(" · ", s)
     s = _DOTS.sub(" · ", s)                             # separator of foreign names written in Han / kana
     s = "".join(ch if MAJOR[ch] in "LMN" or ch == "·" else " , " if ch == "," else " " for ch in s)
     words = s.split()

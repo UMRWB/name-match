@@ -96,18 +96,31 @@ during development:
 
 | | Port of the original app | Now |
 |---|---|---|
-| Wrong decisions | 2,222 (10.9%) | 977 (4.8%) |
+| Wrong decisions | 2,222 (10.9%) | 918 (4.5%) |
 | Precision | 97.7% | 97.8% |
-| Recall | 78.3% | 91.7% |
+| Recall | 78.3% | 92.3% |
 
 The largest gains are in Hebrew (F1 49% to 97%), Arabic (69% to 98%) and organisations (OFAC: 73% to 87%). The weakest cases are
-Western names in Chinese characters (88%) and translated organisation names. `namematch notes` has the full table and method.
+translated organisation names and Chinese names in dialect spelling (below). `namematch notes` has the full table and method.
+
+Chinese names were also measured on a harder set of their own: 10,000 held-out pairs, half of them different people, many of
+those with the same surname or first name.
+
+| Chinese against Latin names | Pairs | F1 in 1.1 | F1 now |
+|---|---|---|---|
+| Western names in Chinese characters (威廉·格萊斯頓) | 5,999 | 89.5% | 94.5% |
+| Hong Kong, Taiwan, Singapore, Korea, Japan, Vietnam and other short names | 3,312 | 71.1% | 80.7% |
+| Pinyin | 476 | 98.4% | 99.9% |
+| all: wrong decisions | 10,000 | 1,313 | 826 |
+
+An English first name with a Chinese surname (Sandy Lam = 林憶蓮) is deliberately no match: the names share only the surname,
+and every other Lam would match as well.
 
 The bundled samples are easier or known to the matcher, so expect lower figures on your own data:
 
 | Bundled set | Pairs | Precision | Recall | F1 |
 |---|---|---|---|---|
-| synthetic, seed 42 | 928 | 94.5% | 99.0% | 96.7% |
+| synthetic, seed 42 | 928 | 94.7% | 99.1% | 96.9% |
 | tamga sample (Cyrillic, Central Asia) | 600 | 97.9% | 97.9% | 97.9% |
 | Wikidata sample (15 language groups) | 1,969 | 94.4% | 93.8% | 94.1% |
 

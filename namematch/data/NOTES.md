@@ -5,7 +5,48 @@ port itself. The third part is the app's own build log: what each stage does, wh
 Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
 not measured again. "This app", "the page" and "browser" there refer to the HTML app.
 
+## Chinese names (version 1.2)
+
+Up to 1.1 a Chinese name was turned into one Pinyin or Cantonese reading and compared as text. Now every character has its own
+learned list of Latin spellings with probabilities: 陈 is chen (61%), chan (28%), tran, tan, jin or chin.
+
+- **Learned spellings** (`chinese.txt.gz`, `tools/train_chinese.py`). Characters are aligned with the letters of 129,000 Wikidata
+  names. One table is for East Asian names (3,300 characters), one for transliterated Western words (1,500). Characters that
+  share a reading support each other, so rare ones are not learned from a single name. The value of an alignment is a log-likelihood ratio:
+  how much better the characters explain the letters than chance does. `namematch match` prints it per character.
+- **Weighing the evidence** (`chinese_trees.json.gz`, `tools/fit_chinese.py`). The former score, both alignments and the fit of
+  the first and last words are combined by 400 small decision trees, fitted on 30,000 pairs of names the spellings were not
+  learned from, and on 56,500 random unrelated pairs. Even odds are the match threshold. Everything is evaluated in plain Python.
+- **Surname only.** When nothing links the given names, the score is capped at 0.60 (`surname_only_cap`).
+- **Titles** in Chinese (皇后, 公主, 第一代…公爵) are recognised like the Western ones.
+- **Search** uses the learned spellings as keys. Of 877 test names the search never offered 12 for scoring before, 2 now.
+- **Bug fixed:** the surnames Ong and Ngo (also Pao, Sha, Zao, Doo …) were taken for company forms, so such people were compared
+  as companies. They now count only when written in capitals in mixed text (PAO Rosneft).
+
+`use_chinese_model` switches the model off. Measured on 10,000 held-out pairs. Both versions were run with a Han
+dictionary retrained without any evaluation name, as the bundled one knows some of them:
+
+| Second half (10,000 pairs) | F1 in 1.1 | F1 now | False matches | Missed |
+|---|---|---|---|---|
+| Western names | 89.5% | 94.5% | 290 → 158 | 345 → 180 |
+| Pinyin | 98.4% | 99.9% | 0 → 0 | 15 → 1 |
+| Short names, other spellings (Cantonese, Hokkien, Wade-Giles, Korean, Japanese, Vietnamese) | 71.1% | 80.7% | 72 → 98 | 571 → 374 |
+| other | 90.0% | 92.8% | 3 → 5 | 17 → 10 |
+| **all** | **86.1%** | **91.5%** | **365 → 261** | **948 → 565** |
+
+422 true pairs were gained and 39 lost, 32 of them to review. A search compares one name with many strangers: against 1,500 random
+other names a short Chinese name has 0.56 false matches (0.73 before), a Western one 0.68 (0.56 before). Western names with the
+same first name and another surname match wrongly in 0.8% of the cases (4.0% before). A comparison still takes about 3 ms.
+
+What is left: on the first half, 38% of the missed pairs share nothing but the surname, or not even that (stage names, English first names,
+wrong labels), and 37% are in review. Namesakes with the same sound (李伟, 李薇) cannot be told apart from Latin letters.
+
+Tried and dropped: adding 112,000 Japanese names to the training did not help.
+
 ## Improvements after the port
+
+The figures in this section are those of version 1.1.
+
 
 The port was measured on 42,595 labelled pairs and changed where it failed. Every data set was split in two halves by a hash of
 the Latin name. Errors were read and settings chosen on the first half only; for the second half only totals were looked
@@ -290,7 +331,7 @@ Data: Wikidata labels (CC0) for katakana and Hangul pairs, JMnedict (EDRDG, CC B
 
 ## Known limits
 
-- Western names written in Han are the weakest case for people (held-out recall 81%): the transliteration loses sounds, and Hong Kong names often pair an English given name with a Chinese one.
+- Short Chinese names in dialect or foreign spelling are the weakest case for people (held-out recall 73%): Hong Kong names often pair an English given name with a Chinese one, and rare Hokkien or Teochew spellings (Khaw = 许) are not in the training names.
 - Name order is inferred by testing both orders and penalising a swap by 4%. A Western given name that is also a Chinese surname can resolve ambiguously: set the order hint when you know it.
 - Latin-to-Latin variants between Slavic romanisations (Topuzidis vs Topuzydys) are only recovered when a Cyrillic original or the name pack provides the link. There is no Beider-Morse implementation.
 - Translated organisation names are only recognised when their words are in the vocabulary (mostly Russian, Ukrainian, Belarusian and English); about a quarter of the OFAC aliases are still missed. Japanese irregular readings, and Tamil and Bengali (where namesakes are common) remain the weakest cases; see rounds 3 and 6 above.
