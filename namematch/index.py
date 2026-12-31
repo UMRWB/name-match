@@ -7,6 +7,7 @@ import re
 import time
 from typing import Any, NamedTuple
 
+from . import variants
 from .chinese import is_chinese, likely_starts
 from .evidence import pieces
 from .foreign import likely_spellings
@@ -72,6 +73,15 @@ def blocking_keys(parsed):
     return keys
 
 
+def variant_keys(parsed):
+    """Keys of the known variants of each word, for the query only: a search for Snyder also looks under Schneider."""
+    if parsed.is_organisation or not parsed.config.use_variant_model:
+        return []
+    known = variants.pack().variants_of
+    words = {v for p in pieces(parsed.norm) if p.kind == "latn" for v in known.get(p.plain, ())}
+    return sorted({"f:" + dialect_fold(w) for w in words})
+
+
 class NameIndex:
     """Searchable list of names. Create it with ``matcher.index(names)``."""
 
@@ -104,7 +114,7 @@ class NameIndex:
 
     def _candidates(self, parsed, limit):
         votes = {}
-        for key in blocking_keys(parsed):
+        for key in dict.fromkeys([*blocking_keys(parsed), *variant_keys(parsed)]):
             posting = self._postings.get(key, ())
             weight = 0.2 if len(posting) > _COMMON_KEY else 1
             for i in posting:

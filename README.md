@@ -117,6 +117,21 @@ Half of them are different people, most of those with the same surname, first na
 Precision is 99.4%, recall 90.5%. The weakest languages are Burmese and Latin (84%), Vietnamese (86%), Esperanto (87%) and Welsh (88%).
 Many of the missed pairs share no word: stage names, married names, translated titles, wrong labels.
 
+English and other Western surnames were measured on 13,302 held-out pairs with one word exchanged. The first and third group are spellings that
+users of Ancestry.com marked as the same name or as another one. The common names are pairs that look alike: Reid and Reed, Parker and Barker.
+
+| One word differs | Pairs | Wrong in 1.4 | Wrong now | False matches |
+|---|---|---|---|---|
+| Surnames, marked by people (Hiatt = Hyatt, but not Conn = Conner) | 5,000 | 1,385 | 838 | 1,050 → 605 |
+| Common surnames that look alike | 2,049 | 559 | 172 | 522 → 85 |
+| Given names, marked by people | 3,983 | 669 | 480 | 233 → 223 |
+| Common given names that look alike | 270 | 34 | 16 | 32 → 14 |
+| Another surname or given name | 2,000 | 9 | 7 | 9 → 7 |
+| **all** | 13,302 | 2,656 | 1,513 | 1,846 → 934 |
+
+F1 rose from 77.1% to 86.2%. These figures are for a version trained without the test pairs; the file that ships was trained again on all pairs.
+Two spellings of a common surname that are not in the list now go to review more often: 65% match and 24% go to review, before 85% matched.
+
 Arabic names were also measured on a harder set of their own: 10,956 held-out pairs. In the last group every word of a name was replaced
 by another spelling of it, and in half of the pairs one word was exchanged for another Arabic name, often one with the same consonants
 (Hussein and Hassan, Omar and Amr).
@@ -173,6 +188,9 @@ The files in `namematch/data` are derived from these sources and stay under thei
 | [Unihan](https://www.unicode.org/reports/tr38/) | Han readings | Unicode licence |
 | [Wikidata](https://www.wikidata.org) labels | names in Arabic, Hebrew, Cyrillic, Han, katakana, Hangul, partly through [NETransliteration](https://github.com/steveash/NETransliteration-COLING2018); test sample | CC0 |
 | [ParaNames](https://github.com/bltlab/paranames) (Sälevä and Lignos, LREC-COLING 2024; from Wikidata) | spelling of names in 25 scripts and in foreign Latin alphabets, Latin spellings of Arabic names | data CC0, code MIT |
+| [Names](https://github.com/tfmorris/Names) (copy of DallanQ/Names) | surname and given-name pairs marked by users of Ancestry.com, frequent names | Apache 2.0 |
+| [WeRelate](https://www.werelate.org) variant names, through [Names](https://github.com/tfmorris/Names) and [nama](https://github.com/rootsdev/nama) | part of the list of known variants | CC BY-SA |
+| [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), © Carnegie Mellon University | which surnames sound alike | BSD, notice in `namematch notes` |
 | [tamga-benchmark](https://github.com/alibek-git/tamga-benchmark) | test sample; Wikidata snapshot (CC0) for Cyrillic | CC BY 4.0 |
 | [double-metaphone](https://github.com/words/double-metaphone) | algorithm | MIT |
 | [nicknames](https://github.com/carltonnorthern/nicknames), [pypinyin](https://github.com/mozillazg/python-pinyin), [ToJyutping](https://github.com/CanCLID/ToJyutping), [OpenCC](https://github.com/BYVoid/OpenCC), [anyascii](https://github.com/anyascii/anyascii) | nicknames, Han readings, character folding, transliteration | see the projects |

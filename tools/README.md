@@ -11,6 +11,8 @@ These scripts are not needed to use namematch. They need only the standard libra
     python tools/fit_evidence.py labelled_pairs.json namematch/data/evidence_trees.json.gz
     python tools/train_arabic.py names.tsv namematch/data/arabic.txt.gz
     python tools/fit_arabic.py labelled_pairs.json namematch/data/arabic_trees.json.gz
+    python tools/train_variants.py words pairs.tsv surnames.txt given_names.txt namematch/data/variants.json.gz
+    python tools/train_variants.py names labelled_pairs.json namematch/data/variants.json.gz
     python tools/build_organisation_data.py /path/to/rigour/resources/names
 
 `train_transliteration.py` learns a letter model and a word dictionary from lines of `Latin name <TAB> native name`. The bundled
@@ -38,3 +40,7 @@ much. A fourth value is the weight of a pair (5 for strangers that an earlier ve
 weight` (names in ParaNames, the same division of the people as above; it takes seconds and needs `spelling.txt.gz`). `fit_arabic.py`
 learns how to weigh that evidence, in about two minutes, from the same kind of list as `fit_evidence.py`. Its people must be left out of
 the dictionary; for the bundled file the dictionary was made again from all names afterwards.
+
+`train_variants.py words` learns which spelling changes make a variant of a Latin name, from pairs of words marked by people; `names` then learns
+how to weigh the words of a whole name, from pairs with words that were not in the first step. For the bundled file the first step was
+repeated with all words afterwards. The pairs are from [Names](https://github.com/tfmorris/Names) (Apache 2.0). Each step takes a few minutes.

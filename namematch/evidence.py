@@ -23,7 +23,7 @@ from .transliterate import pinyin_syllables
 
 MAX_WORDS = 7
 SKIP = 1.5                      # what a word costs that has no partner
-_SMALL = frozenset(PARTICLES) | frozenset(PREFIXES) | frozenset(
+SMALL = frozenset(PARTICLES) | frozenset(PREFIXES) | frozenset(
     "of the von van de der den di da do dos das del della du la le el al i y e et und zu zur bin ibn ben bint ap ab".split())
 _ABJAD = ("arab", "hebr")
 
@@ -308,7 +308,7 @@ def _han_evidence(norm, reduced, others, reduced_b):
 
 
 def _left(words, used):
-    rest = [p for i, p in enumerate(words) if i not in used and p.plain not in _SMALL]
+    rest = [p for i, p in enumerate(words) if i not in used and p.plain not in SMALL]
     return len(rest), sum(p.size for p in rest), rest
 
 

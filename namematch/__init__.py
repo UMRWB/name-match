@@ -9,7 +9,7 @@ and use :meth:`NameMatcher.index` to search in a list of names.
 """
 from functools import lru_cache
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 from .adjudication import LLMAdjudicator, RuleAdjudicator, adjudicate
 from .classifier import MetaClassifier

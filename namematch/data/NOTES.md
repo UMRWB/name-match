@@ -5,6 +5,92 @@ port itself. The third part is the app's own build log: what each stage does, wh
 Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
 not measured again. "This app", "the page" and "browser" there refer to the HTML app.
 
+## Spelling variants of Western names (version 1.5)
+
+Schneider and Snyder scored 0.55 and Koch and Cook 0.47, but Parker and Barker 0.96 and Hill and Hall 0.94. Of the surname pairs that people had
+marked as different names, 42% matched. Similar letters are not the point: it matters which letters differ, and whether both names are common.
+
+- **Learned spelling changes** (`variants.json.gz`, `tools/train_variants.py`). The places where two words differ, with their neighbours (sch > s
+  before n, ei > y between consonants, c > k at the start), have weights learned from 55,700 surname and 49,100 given-name pairs which users
+  of Ancestry.com marked as the same name or as another one.
+- **How common both names are.** Two frequent names that look alike are mostly two names (Dixon, Nixon); a rare spelling next to a frequent one is
+  mostly a variant or a slip. The first version learned that too well and rejected Reid = Reed, because the training pairs held no common variants.
+  So all look-alikes among the 5,000 most frequent surnames were added, marked by pronunciation and by lists of genealogists.
+- **A list of known variants**: 5,630 pairs of frequent names that sound the same in the CMU dictionary, or almost, and are listed
+  by genealogists. Where people had judged such pairs, 99% of those that sound alike were marked as the same. It adds evidence and does not force a match.
+  Searching a list also looks under the known variants of each word; before, John Schneider was not even compared with John Snyder in a list of 60,000 people.
+- **Whole names** are weighed with 24 figures per pair. A shared first name never lifts two surnames that have nothing in common, and two names
+  that are spelled differently throughout but fit (John Glenn = Con Qlenn, Azerbaijani) keep the score of the general model.
+- **When it applies:** Latin letters without marks, or those of German, French, Spanish and Scandinavian names; at least two words on each side.
+  Arabic names keep their own model; Pinyin, Vietnamese, Turkish and Polish spelling stays with the general one.
+
+`use_variant_model` switches the model off.
+
+Held-out result (13,302 pairs with one word exchanged and the rest the same; threshold 0.85; the split is by the first
+word of each pair, so its second word can occur in other training pairs; measured twice, before and after the last corrections, with the same total):
+
+| One word differs | Pairs | Wrong in 1.4 | Wrong now | False matches | Missed |
+|---|---|---|---|---|---|
+| Surnames, marked by people | 5,000 | 1,385 | 838 | 1,050 → 605 | 335 → 233 |
+| Common surnames that look alike | 2,049 | 559 | 172 | 522 → 85 | 37 → 87 |
+| Given names, marked by people | 3,983 | 669 | 480 | 233 → 223 | 436 → 257 |
+| Common given names that look alike | 270 | 34 | 16 | 32 → 14 | 2 → 2 |
+| Another surname or given name | 2,000 | 9 | 7 | 9 → 7 | 0 |
+| **all** | 13,302 | 2,656 | 1,513 | 1,846 → 934 | 810 → 579 |
+
+Latin names in the older held-out sets and in those of version 1.3 (17,036 pairs): 1,322 → 1,269 wrong. All general sets (67,808 pairs): 3,405 → 3,353. Older sets (20,313): 787 → 781. Arabic (10,956): 665 → 662.
+
+**Read these numbers with care.** They were measured without the test pairs in the list of known variants; the bundled file was made again from all pairs.
+The marks are those of genealogists, who look for misread and misheard names as well (Kelly = Call), so a part of the "same" pairs is not a
+spelling variant, and some "different" ones are (Mackie, McKie). The common look-alikes were marked by rules, not by people, apart from those in the Ancestry data.
+
+**What it costs, and what is left**
+
+- Of the variants of common surnames that are not in the list 65% match and 24% go to review; before 85% matched, together with 29% of the different names.
+- Names that genealogists disagree about go to review: Johnson and Johnston, Miller and Mueller, Meyer and Myers.
+- Some look-alikes still match, because people often marked them as the same: Clark and Clerk, Stewart and Steward, Meyer and Mayor.
+- Sean = Shawn goes to review: they sound alike, but the letters say little and both are common.
+- Names whose spelling hides the sound (Featherstonehaugh = Fanshaw) are not found.
+- Some companies that are not recognised as such (Sigma Group, Cigna Group) match more easily: 28 instead of 22 of the 268 pairs of that set.
+
+**Data.** [Names](https://github.com/tfmorris/Names) (Apache 2.0), a copy of DallanQ/Names, with the pairs marked by users of Ancestry.com and lists of frequent
+names. Variants confirmed at [WeRelate](https://www.werelate.org) (CC BY-SA), through the same project and [nama](https://github.com/rootsdev/nama).
+Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), of which only the list of names that sound alike is bundled:
+
+    Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+       The contents of this file are deemed to be source code.
+
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in
+       the documentation and/or other materials provided with the
+       distribution.
+
+    This work was supported in part by funding from the Defense Advanced
+    Research Projects Agency, the Office of Naval Research and the National
+    Science Foundation of the United States of America, and by member
+    companies of the Carnegie Mellon Sphinx Speech Consortium. We acknowledge
+    the contributions of many volunteers to the expansion and improvement of
+    this dictionary.
+
+    THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND
+    ANY EXPRESSED OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+    THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+    PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL CARNEGIE MELLON UNIVERSITY
+    NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+    LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 ## Arabic names in Latin letters (version 1.4)
 
 Hussein, Husayn, Hossain and Hüseyin are one Arabic word, Hassan is another. The letters alone hardly show that, so up to 1.3 a respelled

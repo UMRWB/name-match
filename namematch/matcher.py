@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
-from . import arabic, chinese, eastasian, evidence, foreign, organisation
+from . import arabic, chinese, eastasian, evidence, foreign, organisation, variants
 from .config import ORDERS, Config
 from .metrics import jaro_winkler
 from .normalize import normalize
@@ -125,6 +125,7 @@ class Alignment:
     exact: bool = False
     homophones: bool = False
     odds: float = 0.0               # what the general model says
+    evidence: object = None         # the words that it paired
     conflict: bool = False          # each name has a word that the other lacks
     notes: list = field(default_factory=list)
     variant_a: Optional[Variant] = None
@@ -596,8 +597,12 @@ class NameMatcher:
         if c.use_evidence_model and (weighed is None or not c.use_chinese_model):
             weighed = self._weigh_evidence(pa, pb, best, score)
             score, calibration = (weighed, None) if weighed is not None else (score, calibration)
-            if weighed is not None and c.use_arabic_model:
-                score = self._weigh_arabic(pa, pb, best, score)
+            if weighed is not None:
+                arabic_score = self._weigh_arabic(pa, pb, best, score) if c.use_arabic_model else None
+                if arabic_score is not None:
+                    score = arabic_score
+                elif c.use_variant_model:
+                    score = self._weigh_variants(pa, pb, best, score)
         na, nb = pa.norm.number, pb.norm.number
         if na and nb and na != nb and score > c.number_cap and (pa.norm.number_certain or pb.norm.number_certain):
             score = c.number_cap
@@ -634,7 +639,7 @@ class NameMatcher:
         if e is None:
             return None
         odds = evidence.log_odds(evidence.features(e, best, pa, pb, calibrated))
-        best.odds = odds
+        best.odds, best.evidence = odds, e
         best.notes += evidence.describe(e, odds)
         score = chinese.to_score(odds, 0.5)
         if odds > 0:                                                    # an exact reading stays at 1
@@ -651,14 +656,49 @@ class NameMatcher:
         return min(score, ceiling)
 
     def _weigh_arabic(self, pa, pb, best, score):
-        """The score of two names of Arabic origin; other names keep the one they have."""
+        """The score of two names of Arabic origin, None for other names."""
         c, readings = self._config, arabic.pair(pa.norm.raw, pb.norm.raw)
         if not readings:
-            return score
+            return None
         odds = arabic.log_odds(arabic.features(*readings, best.score, score, best.odds, _numbers(pa, pb)))
         best.notes += arabic.describe(*readings, odds)
         ceiling, why = self._ceiling(pa, pb) if c.use_conflicts else (1.0, "")
         score = chinese.to_score(odds, 0.5)
+        if score > ceiling and why not in "".join(best.notes):
+            best.notes.append(f"{why} → capped at {ceiling:.2g}")
+        return min(score, ceiling)
+
+    def variant_features(self, result):
+        """Figures for the model of spelling variants, or None when no words in Latin letters differ. Used to train it."""
+        pa, pb, best = result.a, result.b, result.best
+        found = best.evidence and self._variants(pa, pb, best)
+        if not found or self._config.use_arabic_model and arabic.pair(pa.norm.raw, pb.norm.raw):
+            return None
+        return self._variant_features(pa, pb, best, found, result.score)
+
+    @staticmethod
+    def _variants(pa, pb, best):
+        return None if evidence.different_syllables(pa, pb) else variants.compare_names(best.evidence)
+
+    @staticmethod
+    def _variant_features(pa, pb, best, found, score):
+        plain = pa.norm.nfkc.isascii() and pb.norm.nfkc.isascii()
+        return variants.features(best.evidence, found, plain, score, best.odds, _numbers(pa, pb))
+
+    def _weigh_variants(self, pa, pb, best, score):
+        """The score of two names in Latin letters that differ in the spelling of some words; other names keep the one they have."""
+        found = self._variants(pa, pb, best)
+        if not found:
+            return score
+        values = self._variant_features(pa, pb, best, found, score)
+        odds = variants.log_odds(values)
+        best.notes += variants.describe(found, odds)
+        if variants.unsupported(values):
+            odds = min(odds, best.odds)                                 # a shared first name says nothing about the surnames
+        ceiling, why = self._ceiling(pa, pb) if self._config.use_conflicts else (1.0, "")
+        before, score = score, chinese.to_score(odds, 0.5)
+        if variants.respelled(values):
+            score = max(score, before)
         if score > ceiling and why not in "".join(best.notes):
             best.notes.append(f"{why} → capped at {ceiling:.2g}")
         return min(score, ceiling)

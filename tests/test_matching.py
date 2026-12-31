@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 import namematch
-from namematch import Config, NameMatcher, arabic
+from namematch import Config, NameMatcher, arabic, variants
 from namematch.foreign import likely_spellings, model_score
 from namematch.metrics import double_metaphone, jaro_winkler
 from namematch.resources import samples
@@ -219,6 +219,63 @@ class ArabicNames(unittest.TestCase):
         notes = " ".join(self.m.match("Mohammed Hussein", "Muhammad Husayn").best.notes)
         self.assertIn("hussein=husayn (حسين)", notes)
         self.assertNotIn("Arabic evidence", " ".join(NameMatcher(use_arabic_model=False).match("Mohammed Hussein", "Muhammad Husayn").best.notes))
+
+
+class SpellingVariants(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = NameMatcher()
+
+    def surnames(self, pairs):
+        for pair in pairs.split(", "):
+            x, y = pair.split("/")
+            with self.subTest(pair=pair):
+                r = self.m.match("John " + x, "John " + y)
+                self.assertEqual(r.score, self.m.score("John " + y, "John " + x))
+                yield r
+
+    def test_variants_match(self):
+        for r in self.surnames("Schneider/Snyder, Schneider/Snider, Stewart/Stuart, Reid/Reed, Clark/Clarke, Thompson/Thomson, Koch/Cook, Klein/Kline, "
+                               "Braun/Brown, Lee/Leigh, Gray/Grey, Kaufman/Coffman, Fischer/Fisher, Schwartz/Swartz, Hansen/Hanson, Wright/Right"):
+            self.assertEqual(r.decision, "match", r.best.notes)
+
+    def test_common_names_that_look_alike_do_not_match(self):
+        for r in self.surnames("Parker/Barker, Hill/Hall, Harris/Harrison, Miller/Milner, Carter/Carver, Dixon/Nixon, Hudson/Hutton, Walker/Walter, "
+                               "Schneider/Schroeder, Schmidt/Smith, Collins/Rollins, Martin/Marvin"):
+            self.assertNotEqual(r.decision, "match", r.best.notes)
+
+    def test_given_names(self):
+        for a, b in [("Catherine Walker", "Kathryn Walker"), ("Stephen Walker", "Steven Walker"), ("Geoffrey Reid", "Jeffrey Reed")]:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(self.m.match(a, b).decision, "match")
+        self.assertNotEqual(self.m.match("Sean Walker", "Shawn Walker").decision, "no match")        # the letters say little, so it goes to review
+
+    def test_spelling_of_another_language_is_left_alone(self):
+        off = NameMatcher(use_variant_model=False)
+        self.assertGreaterEqual(self.m.score("John Glenn", "Con Qlenn"), off.score("John Glenn", "Con Qlenn"))
+
+    def test_a_shared_first_name_is_not_enough(self):
+        for a, b in [("Laura Kenny", "Laura Trott"), ("Sandeep Pichai", "Sundar Pichai"), ("John Shaw", "John Garcia")]:
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(self.m.match(a, b).decision, "match")
+
+    def test_search_looks_under_known_variants(self):
+        from namematch.index import blocking_keys, variant_keys
+        a, b = self.m.parse("John Schneider"), self.m.parse("John Snyder")
+        self.assertTrue(set(variant_keys(a)) & set(blocking_keys(b)))
+        self.assertTrue(set(variant_keys(b)) & set(blocking_keys(a)))
+        self.assertEqual(self.m.index(["John Schneider", "John Hall"]).search("John Snyder").hits[0].name, "John Schneider")
+
+    def test_segments(self):
+        self.assertEqual(variants.segments("schneider", "snyder")[0], [("ch", "", "s", "n"), ("ei", "y", "n", "d")])
+        self.assertEqual(variants.segments("koch", "cook")[0], [("k", "c", "^", "o"), ("ch", "ok", "o", "$")])
+        self.assertEqual(variants.segments("reid", "reid"), ([], 0.0))
+
+    def test_explanation_and_switch(self):
+        self.assertIn("schneider=snyder", " ".join(self.m.match("John Schneider", "John Snyder").best.notes))
+        off = NameMatcher(use_variant_model=False).match("John Schneider", "John Snyder")
+        self.assertNotIn("spelling variants", " ".join(off.best.notes))
+        self.assertLess(off.score, 0.65)
 
 
 class ChineseNames(unittest.TestCase):
