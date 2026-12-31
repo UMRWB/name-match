@@ -200,7 +200,7 @@ class ForeignPack:
         self._letters = {c: int(v) / 1000 for c, v in self._sections["letters"].items()}
         self.max_han = max(map(len, self._sections["han words"]))
 
-    @lru_cache(maxsize=65536)
+    @lru_cache(maxsize=10_000)
     def word(self, kind, native):
         """[(english spelling, count)] or None."""
         value = self._sections[kind + " words"].get(native)

@@ -29,7 +29,7 @@ _CLASS = str.maketrans({**{c: k for k, cs in {"k": "cgkqx", "j": "j", "p": "bp",
 _REPEATED = re.compile(r"(.)\1+")
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def _sound_keys(word):
     """Parts of a Latin word: its consonant classes as a whole and in threes, and its letters in threes."""
     sounds = _sounds(word)
@@ -69,7 +69,7 @@ def outline(parsed):
     return tuple(r for r in readings if r)
 
 
-@lru_cache(maxsize=200_000)
+@lru_cache(maxsize=10_000)
 def _alike(a, b):
     x, y = _sounds(a), _sounds(b)
     return max(jaro_winkler(a, b), 0.95 * jaro(x, y) if len(x) > 1 and len(y) > 1 else 0.0)

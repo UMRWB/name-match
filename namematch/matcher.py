@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
-from . import arabic, chinese, eastasian, epithets, evidence, foreign, variants
+from . import arabic, chinese, eastasian, epithets, evidence, foreign, strangers, variants
 from .config import ORDERS, Config
 from .metrics import jaro_winkler
 from .normalize import normalize
@@ -117,6 +117,8 @@ class Alignment:
     homophones: bool = False
     odds: float = 0.0               # what the general model says
     evidence: object = None         # the words that it paired
+    arabic_odds: Optional[float] = None     # what the models of Arabic names and of spelling variants say, when they apply
+    variant_odds: Optional[float] = None
     conflict: bool = False          # each name has a word that the other lacks
     notes: list = field(default_factory=list)
     variant_a: Optional[Variant] = None
@@ -300,7 +302,7 @@ class NameMatcher:
         parsed = self._parse_cache.get(key)
         if parsed is None:
             parsed = self._parse_cache[key] = self._parse(name, order)
-            if len(self._parse_cache) > 50_000:
+            if len(self._parse_cache) > 5_000:
                 self._parse_cache.popitem(last=False)
         return parsed
 
@@ -587,6 +589,8 @@ class NameMatcher:
                     score = self._evidence_score(pa, pb, best, best.odds + evidence.TWO_SCRIPTS)
                 elif c.use_variant_model:
                     score = self._weigh_variants(pa, pb, best, score)
+        if c.use_stranger_model and score >= strangers.GATE and not best.exact:
+            score = self._weigh_strangers(pa, pb, best, raw, score)
         na, nb = pa.norm.number, pb.norm.number
         if na and nb and na != nb and score > c.number_cap and (pa.norm.number_certain or pb.norm.number_certain):
             score = c.number_cap
@@ -597,6 +601,23 @@ class NameMatcher:
                 score = ceiling
                 best.notes.append(f"{why} → capped at {ceiling:g}")
         return MatchResult(pa, pb, score, raw, self.decide(score), best, _fired_rules(best), calibration=calibration)
+
+    def _weigh_strangers(self, pa, pb, best, raw, score):
+        """The score after the check for look-alikes: the closest strangers of a long list. It never lifts a score over a cap."""
+        values = strangers.features(pa, pb, best, raw, score, best.arabic_odds, best.variant_odds)
+        if values is None:
+            return score
+        odds = strangers.log_odds(values)
+        new = strangers.to_score(odds, best.score >= 1)
+        if best.variant_odds is not None:               # learned from genealogists, who know spellings better than this check does
+            new = (new + score) / 2
+        elif best.arabic_odds is not None:
+            new = min(new, score)
+        if new > score and (any("capped at" in n for n in best.notes) or evidence.different_syllables(pa, pb)
+                            or best.evidence and evidence.other_root(best.evidence, best)):
+            return score
+        best.notes.append(f"look-alike check: log-odds {odds:+.1f} ({score:.2f} → {new:.2f})")
+        return new
 
     def _weigh_chinese(self, pa, pb, best):
         """Score of a Chinese name against a Latin one from all evidence, or None when the model does not apply."""
@@ -612,6 +633,7 @@ class NameMatcher:
         if e is None:
             return None
         odds = chinese.log_odds(chinese.features(e, best))
+        best.odds = odds
         best.notes += chinese.describe(e, odds)
         if chinese.surname_only(e, best):
             best.notes.append(f"nothing links the given names → capped at {c.surname_only_cap:g}")
@@ -654,6 +676,7 @@ class NameMatcher:
         if not readings:
             return None
         odds = arabic.log_odds(arabic.features(*readings, best.score, score, best.odds, _numbers(pa, pb)))
+        best.arabic_odds = odds
         best.notes += arabic.describe(*readings, odds)
         ceiling, why = self._ceiling(pa, pb) if c.use_conflicts else (1.0, "")
         score = chinese.to_score(odds, 0.5)
@@ -685,6 +708,7 @@ class NameMatcher:
             return score
         values = self._variant_features(pa, pb, best, found, score)
         odds = variants.log_odds(values)
+        best.variant_odds = odds
         best.notes += variants.describe(found, odds)
         if variants.unsupported(values):
             odds = min(odds, best.odds)                                 # a shared first name says nothing about the surnames
@@ -799,7 +823,7 @@ def _fired_rules(best):
     return list(out)
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def _script_class(raw):
     found = {RAW_SCRIPT[c] for c in raw}
     for script in _CALIBRATED:

@@ -24,7 +24,7 @@ _KATAKANA_WORD = re.compile("[\u30a1-\u30fa\u30fc]+")
 
 # ------------------------------------------------------------------ Japanese
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def kana_to_romaji(kana):
     """Hepburn romanisation of hiragana or katakana."""
     k = "".join(chr(ord(c) - 0x60) if "\u30a1" <= c <= "\u30f6" else c for c in kana)
@@ -68,7 +68,7 @@ _japanese = rules(
     (r"ii", "i"), (r"ee", "e"), (r"([^aeioun])\1", r"\1"))
 
 
-@lru_cache(maxsize=200_000)
+@lru_cache(maxsize=10_000)
 def japanese_fold(s):
     """Merge Hepburn, Kunrei and long-vowel spellings (Satoh = Satou = Sato, Tarō = Taro)."""
     s = s.lower()
@@ -165,7 +165,7 @@ def _character_forms():
     return forms, new_form
 
 
-@lru_cache(maxsize=20_000)
+@lru_cache(maxsize=10_000)
 def _japanese_form(text, kind):
     """*text* with the character forms that the name dictionary uses (瀨戶山 or 濑户山 -> 瀬戸山)."""
     pack = cjk_pack()
@@ -184,7 +184,7 @@ def _japanese_form(text, kind):
                    for c in text)
 
 
-@lru_cache(maxsize=20_000)
+@lru_cache(maxsize=10_000)
 def _kanji_token(text, kind, trailing=False):
     """(token, how) for a kanji surname (kind S) or given name (kind G), or None."""
     pack = cjk_pack()

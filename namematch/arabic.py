@@ -170,7 +170,7 @@ _DOUBLE = re.compile(r"(.)\1")
 _LOOSE = (("ou", "u"), ("oo", "u"), ("ee", "i"), ("ie", "i"), ("ei", "ai"), ("ey", "ai"), ("y", "i"), ("dh", "d"), ("q", "k"), ("w", "u"))
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def _loose(word):
     """Spellings that differ in habits only share this form: ruqayyah, ruqaya; rafique, rafiq; faycal is another one."""
     for old, new in _LOOSE:
@@ -214,7 +214,7 @@ def lexicon():
     return _Lexicon()
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def readings(word):
     """({Arabic word: probability}, evidence that the spelling is known: 0 to 1) of a Latin unit."""
     lex = lexicon()
@@ -249,7 +249,7 @@ def readings(word):
     return {a: p * (1 - UNKNOWN) for a, p in out.items() if p > 0.002}, trust
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def arabness(word):
     """0 to 1: how much more frequent a Latin word is in Arabic names than in all names."""
     general = spelling.pack().common.get(word, 0.0)
@@ -273,7 +273,7 @@ class Link(NamedTuple):
     same: bool
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def link(x, y, native_x, native_y):
     """(value, overlap, letters, same) of two units; either may be in Arabic letters."""
     lex = lexicon()
@@ -320,7 +320,7 @@ class Reading(NamedTuple):
     arabic: float               # how sure it is that the name is Arabic
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def read(raw):
     """The units of a raw name, or None when it is written in other letters or is not an Arabic name."""
     raw = re.sub("[ʻʼʾʿˈ’‘`´']", "", re.sub(r"\([^)]*\)", " ", raw))

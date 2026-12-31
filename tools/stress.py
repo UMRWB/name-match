@@ -207,7 +207,7 @@ HOSTILE = {
     "1,000 Arabic letters": ("محمد" * 250, "muhammad" * 100), "1,000 Thai letters": ("สมชาย" * 200, "somchai" * 100),
     "5,000 brackets": ("(" * 5000, ")" * 5000), "5,000 titles": ("dr " * 5000, "mr " * 5000), "5,000 commas": ("a," * 5000, "b," * 5000),
     "5,000 combining marks": ("e" + "\u0301" * 5000, "e"), "100,000 spaces": (" " * 100_000 + "a", "b"), "5,000 hyphens": ("a-" * 5000, "b"),
-    "5,000 initials": ("a. " * 5000, "b. " * 5000),
+    "5,000 initials": ("a. " * 5000, "b. " * 5000), "one million letters": ("a" * 10**6, "b" * 10**6), "one million Cyrillic letters": ("щ" * 10**6, "q" * 10**6),
 }
 
 

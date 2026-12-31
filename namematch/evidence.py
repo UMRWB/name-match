@@ -68,7 +68,7 @@ _LETTER_NAMES = {s: k for k, v in {
     "w": "dablyu dabalyu dblyu dabliu dblu", "x": "eks aks", "y": "vai wai", "z": "jed zed jaed"}.items() for s in v.split()}
 
 
-@lru_cache(maxsize=20_000)
+@lru_cache(maxsize=10_000)
 def _spelled_letter(kind, native):
     """The Latin initial that a short word of an Indian script stands for, or None."""
     if kind not in spelling.INDIC_LETTERS or len(native) > 8:
@@ -185,7 +185,7 @@ def _norms(parsed):
 _VIETNAMESE = frozenset("ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ")
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def _pinyin_parts(word):
     """The fewest Pinyin syllables of a word: jianfeng -> jian, feng."""
     best = [()] + [None] * len(word)
@@ -335,7 +335,7 @@ def _rest(a, b):
     return value, alike
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def _korean_readings(ch):
     readings = cjk_pack().char_readings(ch, "ko")
     return frozenset(readings) | {initial_sound_law(r) for r in readings}

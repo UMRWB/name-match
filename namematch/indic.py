@@ -129,7 +129,7 @@ def _render(units, delete_schwa):
     return "".join(out)
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def romanize(word, script):
     """(base, full, flap): schwa-deleted reading, reading with every inherent vowel, reading with d for ड़."""
     units = _aksharas(word, script)

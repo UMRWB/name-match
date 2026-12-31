@@ -32,7 +32,7 @@ _LABEL = {"han": "han", "kata": "katakana", "hang": "hangul", "arab": "arabic", 
 
 # ------------------------------------------------------------------ learned model
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def units_of(kind, native):
     if kind == "han":
         return tuple(p for p in map(pinyin, native) if p)
@@ -49,7 +49,7 @@ _EVIDENCE = {
 }
 
 
-@lru_cache(maxsize=200_000)
+@lru_cache(maxsize=10_000)
 def model_score(kind, native, latin):
     """Log-odds that *latin* is a spelling of the *native* word.
 
@@ -100,7 +100,7 @@ def model_score(kind, native, latin):
     return mean * rows[n][size] / max(n, size) + against * worst + constant
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def likely_spellings(kind, native, count=4):
     """The most probable Latin spellings of a native word under the learned model."""
     pack, units = foreign_pack(), units_of(kind, native)
@@ -177,7 +177,7 @@ def _variant(kind, words, source, method, cfg):
     return Transliteration(toks, log=log)
 
 
-@lru_cache(maxsize=20_000)
+@lru_cache(maxsize=10_000)
 def _segment_han(text):
     """Minimum-cost cover of an undotted Han string by dictionary words and unseen runs: ((word, known), ...)."""
     pack, n, inf = foreign_pack(), len(text), float("inf")

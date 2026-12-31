@@ -124,6 +124,7 @@ class Config:
     use_evidence_model: bool = _flag(True, "All other script pairs: learned spellings of every word and the rules weighed together")
     use_arabic_model: bool = _flag(True, "Arabic names: every Latin spelling is traced back to the Arabic words it stands for")
     use_variant_model: bool = _flag(True, "Latin names: learned spelling variants (Schneider = Snyder, but not Parker = Barker)")
+    use_stranger_model: bool = _flag(True, "Look-alike check: is a similar name a person, or the closest stranger of a long list?")
     use_script_calibration: bool = _flag(True, "Per-script calibration of the final score (the raw score is kept)")
     use_muhammad: bool = _flag(True, "Muhammad / Md. / Mo. equal; a leading Muhammad is optional in names of 3+ tokens")
     use_indonesian: bool = _flag(True, "Indonesian / Javanese spelling fold (oe/dj/tj, Hendra = Hendro)")

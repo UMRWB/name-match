@@ -68,7 +68,7 @@ def rules(*pairs):
     """Compile ordered (pattern, replacement) pairs into one cached string -> string function."""
     compiled = [(re.compile(p).sub, r) for p, r in pairs]
 
-    @lru_cache(maxsize=200_000)
+    @lru_cache(maxsize=10_000)
     def apply(s):
         for sub, repl in compiled:
             s = sub(repl, s)
@@ -82,7 +82,7 @@ _fold = rules(
     (r"(ee|ie)", "i"), (r"oo", "u"), (r"y", "i"), (r"(ey|ay)", "ai"), (r"ou", "o"), (r"(.)\1+", r"\1"), (r"h$", ""))
 
 
-@lru_cache(maxsize=200_000)
+@lru_cache(maxsize=10_000)
 def dialect_fold(s):
     """Collapse Pinyin, Wade-Giles, Cantonese / HK, Hokkien and Slavic spellings of the same syllable."""
     return _fold(s).lower()

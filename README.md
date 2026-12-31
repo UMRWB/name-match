@@ -1,8 +1,10 @@
 # namematch
 
-Decides whether two names belong to the same person or organisation, across scripts and spelling systems:
+Decides whether two names belong to the same person, across scripts and spelling systems:
 陈大文 = Chan Tai Man, Сергей Иванов = Sergei Ivanov, محمد علي = Mohammed Ali, 乔治布什 = George Bush,
 บารัก โอบามา = Barack Obama, Τζορτζ Μπους = জর্জ বুশ, Džordžs Klūnijs = George Clooney.
+
+It is made for the names of people only. Names of companies are compared word by word like a person's name, with poor results.
 
 It started as a Python port of the NameMatch HTML app and has since become more accurate. It uses only the Python standard library (3.9 or later), works offline, and
 can be used from the command line or as a library.
@@ -21,6 +23,7 @@ Nothing has to be installed: run `python -m namematch` in this folder. To get th
     namematch examples                               # 18 example pairs
     namematch parse "王伟 (Wang Wei)"                # normalisation and transliteration only
     namematch batch pairs.csv -o scored.csv          # columns name_a, name_b; other columns are kept
+    namematch batch crm.csv --column-a customer --column-b holder --encoding cp1252
     namematch screen "Mohamed Khatib" --list names.txt
     namematch benchmark --generate 5000              # indexed search against brute force
     namematch evaluate                               # synthetic test set
@@ -31,6 +34,15 @@ Nothing has to be installed: run `python -m namematch` in this folder. To get th
 Most commands accept `--json`. `namematch COMMAND --help` lists all options.
 
 A score from 0.85 is a `match`, from 0.65 a `review` (grey zone), below that `no_match`.
+
+### CSV files
+
+Commas, semicolons or tabs, in UTF-8 or UTF-16 (or `--encoding`). A file that cannot be read with certainty is refused with the number of the line: a
+quotation mark that is not closed, a row with more cells than the header, no columns `name_a` and `name_b`. Files without a header have the names in the first
+two columns, or where `--column-a` and `--column-b` say.
+
+Every row of the input has its row in the output of `batch`. Where a name is empty or a word such as Unknown or N/A, the decision is `no_name` and the score
+empty, because nothing was compared. Cells that a spreadsheet program would run as a formula get an apostrophe in front; `--keep-formulas` leaves them alone.
 
 ### Settings
 
@@ -249,7 +261,7 @@ Accuracy
 - **Some languages are missed more often.** Of the pairs of one person, against English, 24% are not matched for Vietnamese and Latin, 22% for Burmese, 21% for Esperanto and 20% for
   Welsh, but only 2 to 3% for Hebrew, Russian and Arabic. Burmese also has the most false matches (4% of the pairs of different, similar names).
   People from some backgrounds are therefore missed or stopped more often than others.
-- **Organisations are much weaker than people.** 21% (OFAC) to 33% (tamga) of the true pairs are missed. Translated names mostly fail: Bank of China and 中国银行 score 0.39.
+- **People only.** Companies, ships and places are not recognised as such and get a score like any other name.
 - **Unrelated names of one person** (stage names, married names, Sandy Lam = 林憶蓮) cannot be found.
 - **Easy ways around it:** spaced or dotted letters, a changed first letter of the surname, or whole words in look-alike letters.
 - **Placeholders are names, too:** Unknown = Unknown and N/A = N/A score 1.00. Remove them first.
@@ -281,7 +293,7 @@ The files in `namematch/data` are derived from these sources and stay under thei
 
 | Source | Used for | Licence |
 |---|---|---|
-| [rigour](https://github.com/opensanctions/rigour) (from Wikidata) | name reference pack, legal forms, organisation words | MIT |
+| [rigour](https://github.com/opensanctions/rigour) (from Wikidata) | name reference pack | MIT |
 | [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) (EDRDG) | Japanese name readings | CC BY-SA 4.0 |
 | [Unihan](https://www.unicode.org/reports/tr38/) | Han readings | Unicode licence |
 | [Wikidata](https://www.wikidata.org) labels | names in Arabic, Hebrew, Cyrillic, Han, katakana, Hangul, partly through [NETransliteration](https://github.com/steveash/NETransliteration-COLING2018); test sample | CC0 |
