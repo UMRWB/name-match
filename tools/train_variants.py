@@ -75,7 +75,7 @@ def vectors(pairs):
     m, out = NameMatcher(use_variant_model=False), []
     for a, b, label, *weight in pairs:
         r = m.match(a, b)
-        values = None if r.organisation or r.best.exact else m.variant_features(r)
+        values = None if r.best.exact else m.variant_features(r)
         if values and not (label and values[variants.WORST] < variants.UNRELATED and r.score < 0.85):      # not a maiden or stage name
             out.append((values, int(label), weight[0] if weight else 1))
     return out

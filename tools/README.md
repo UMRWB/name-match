@@ -13,7 +13,8 @@ These scripts are not needed to use namematch. They need only the standard libra
     python tools/fit_arabic.py labelled_pairs.json namematch/data/arabic_trees.json.gz
     python tools/train_variants.py words pairs.tsv surnames.txt given_names.txt namematch/data/variants.json.gz
     python tools/train_variants.py names labelled_pairs.json namematch/data/variants.json.gz
-    python tools/build_organisation_data.py /path/to/rigour/resources/names
+    python tools/fit_strangers.py find people.json names.txt hits.json
+    python tools/fit_strangers.py fit pairs.json namematch/data/strangers_trees.json.gz
     python tools/compact_data.py full_data_directory namematch/data              # last: leaves out what the models know anyway
 
 `train_transliteration.py` learns a letter model and a word dictionary from lines of `Latin name <TAB> native name`. The bundled
@@ -49,3 +50,10 @@ the dictionary; for the bundled file the dictionary was made again from all name
 `train_variants.py words` learns which spelling changes make a variant of a Latin name, from pairs of words marked by people; `names` then learns
 how to weigh the words of a whole name, from pairs with words that were not in the first step. For the bundled file the first step was
 repeated with all words afterwards. The pairs are from [Names](https://github.com/tfmorris/Names) (Apache 2.0). Each step takes a few minutes.
+
+`fit_strangers.py` trains the last check, against the look-alikes that searches in long lists find. It needs the files of all steps above. `find`
+looks up people in a list of names of other people and keeps the best hits; `fit` learns from these and from ordinary labelled pairs. The people
+and the list must come from different parts of the division above, otherwise the list holds the same people under other spellings. For the
+bundled file 2,400 people were looked up in 40,000 names, and 1,200 others in another 40,000; `fit` took seven minutes.
+
+`stress.py` does not build anything: it repeats the stress test in the main README with a list of names of your own.

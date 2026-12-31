@@ -7,7 +7,6 @@ from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 
 ORDERS = ("auto", "family-first", "given-first")
-ENTITY_TYPES = ("auto", "person", "organisation")
 
 #: Operating points that maximise F1 on a labelled development split, per script.
 DEFAULT_SCRIPT_THRESHOLDS = MappingProxyType({
@@ -52,12 +51,9 @@ class Config:
     initial_only_cap: float = _num(0.80, 0, 1, "Cap when only initials agree", _AGG)
     conflict_factor: float = _num(0.88, 0, 1, "Multiplier when each name (3+ words) has a word the other lacks", _AGG)
     filiation_cap: float = _num(0.70, 0, 1, "Cap for X bin Y against Y bin X", _AGG)
-    organisation_translated: float = _num(0.50, 0, 1, "Operating point of organisation names in two languages", _AGG)
-    organisation_concept: float = _num(0.92, 0, 1, "Organisation words with the same meaning (завод = plant)", _AGG)
-    organisation_acronym: float = _num(0.90, 0, 1, "Organisation acronym vs the words it stands for", _AGG)
-    organisation_form_penalty: float = _num(0.95, 0, 1, "Multiplier for different kinds of legal form (LLC / JSC)", _AGG)
-    organisation_generic_only: float = _num(0.80, 0, 1, "Multiplier when only general organisation words agree", _AGG)
     patronymic_cap: float = _num(0.78, 0, 1, "Cap when patronymics conflict", _AGG)
+    place_cap: float = _num(0.60, 0, 1, "Cap when two titles name different places (Duke of Austria / of Bavaria)", _AGG)
+    lone_title_cap: float = _num(0.75, 0, 1, "Cap for one name with a title against a longer one (Otto, Count of Lippe / Otto Schmidt)", _AGG)
     number_cap: float = _num(0.60, 0, 1, "Cap when regnal or generational numbers differ (Louis XV / XVI)", _AGG)
     other_surname_cap: float = _num(0.50, 0, 1, "Cap for names in characters whose surnames have nothing in common", _AGG)
     other_root_cap: float = _num(0.84, 0, 1, "Cap for Cyrillic names that agree in the ending only (Karasevich, Kutsevich)", _AGG)
@@ -100,7 +96,6 @@ class Config:
 
     # --- modes
     assignment: str = _choice("one-to-one", ("one-to-one", "classic"), "Monge-Elkan assignment: one-to-one, or classic many-to-one")
-    entity_type: str = _choice("auto", ENTITY_TYPES, "What is being matched; auto detects legal forms and organisation words")
 
     # --- switches
     use_cantonese: bool = _flag(True, "Jyutping / Hong Kong candidate for Han names")
@@ -129,6 +124,7 @@ class Config:
     use_evidence_model: bool = _flag(True, "All other script pairs: learned spellings of every word and the rules weighed together")
     use_arabic_model: bool = _flag(True, "Arabic names: every Latin spelling is traced back to the Arabic words it stands for")
     use_variant_model: bool = _flag(True, "Latin names: learned spelling variants (Schneider = Snyder, but not Parker = Barker)")
+    use_stranger_model: bool = _flag(True, "Look-alike check: is a similar name a person, or the closest stranger of a long list?")
     use_script_calibration: bool = _flag(True, "Per-script calibration of the final score (the raw score is kept)")
     use_muhammad: bool = _flag(True, "Muhammad / Md. / Mo. equal; a leading Muhammad is optional in names of 3+ tokens")
     use_indonesian: bool = _flag(True, "Indonesian / Javanese spelling fold (oe/dj/tj, Hendra = Hendro)")

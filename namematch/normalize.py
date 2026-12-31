@@ -5,7 +5,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import epithets, tables
+from . import cleanup, epithets, tables
 from .scripts import MAJOR, SCRIPT, primary_script, script_counts, strip_marks
 
 #: No real name is longer; the limit keeps the cost of garbage input bounded.
@@ -51,6 +51,7 @@ _CYRILLIC_TO_LATIN = {}
 for _latin, _cyr in tables.LATIN_TO_CYRILLIC.items():
     _CYRILLIC_TO_LATIN.setdefault(_cyr, _latin)
 _LATIN_LETTER = re.compile("[A-Za-z]")
+_WORD = re.compile(r"[^\W\d_]+")
 _CYRILLIC_LETTER = re.compile("[\u0400-\u04ff]")
 _GREEK_LETTER = re.compile("[\u0370-\u03ff]")
 _LATIN_EDGE = re.compile("[a-zA-Z\u0100-\u017f]")
@@ -73,6 +74,7 @@ class Normalized:
     filiation: tuple = ()           # ("ahmad", "hasan") for Ahmad bin Hasan
     number: int = 0                 # regnal or generational number: Henry IV, 4세, Junior
     number_certain: bool = False    # False: "I" or "V" that may be an initial
+    places: tuple = (0, (), False)  # words before "Duke of ...", the places in it, after a comma
     reduced: str = ""               # the name without titles and epithets, when it has any
 
     @property
@@ -113,17 +115,26 @@ def mend_homoglyphs(s, notes):
         if sum(n > 0 for n in counts.values()) < 2:
             return token
         dominant = max(counts, key=counts.get)      # a tie goes to Cyrillic, then Latin
-        if dominant == "Cyrillic":
-            out = "".join(l2c.get(ch) or l2c.get(g2l.get(ch, ""), ch) for ch in token)
-        elif dominant == "Latin":
-            out = "".join(c2l.get(ch) or g2l.get(ch, ch) for ch in token)
-        else:
-            out = token
+        forms = {"Cyrillic": "".join(l2c.get(ch) or l2c.get(g2l.get(ch, ""), ch) for ch in token),
+                 "Latin": "".join(c2l.get(ch) or g2l.get(ch, ch) for ch in token)}
+        clean = [k for k, w in forms.items() if sum(map(bool, (_LATIN_LETTER.search(w), _CYRILLIC_LETTER.search(w), _GREEK_LETTER.search(w)))) == 1]
+        if len(clean) == 1:                         # Реtеr: t and r have no Cyrillic twin
+            dominant = clean[0]
+        out = forms.get(dominant, token)
         if out != token:
             changed.append(f"{token} → {out}")
         return out
 
     s = re.sub(r"\S+", repair, s)
+    # a whole word of look-alikes among words of the other script: Peter Сох, with a Cyrillic Сох
+    kinds = [(w, bool(_LATIN_LETTER.search(w)), bool(_CYRILLIC_LETTER.search(w))) for w in _WORD.findall(s)]
+    for source, table in ((1, l2c), (2, c2l)):
+        foreign = {k[0] for k in kinds if k[source] and not k[3 - source]}
+        home = [k[0] for k in kinds if k[3 - source] and not all(ch in (c2l if source == 1 else l2c) for ch in k[0])]
+        if home and foreign and all(ch in table for w in foreign for ch in w):
+            s = _WORD.sub(lambda m: "".join(map(table.get, m.group())) if m.group() in foreign else m.group(), s)
+            changed.append(f"{', '.join(sorted(foreign))} → {'Cyrillic' if source == 1 else 'Latin'} letters")
+            break
     if changed:
         notes.append("homoglyph repair (mixed-script look-alikes): " + ", ".join(changed))
     return s
@@ -140,8 +151,17 @@ def _drop_genitive_no(s):
 
 def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, use_epithets=True):
     """Clean a raw name and split it into lower-case tokens."""
-    raw = "" if raw is None else str(raw)
-    notes, aliases, titles = [], [], []
+    raw, notes, aliases, titles = "" if raw is None else str(raw), [], [], []
+    raw, cut = cleanup.shorten(raw)
+    if cut:
+        notes.append(f"too long for a name: only the first {cleanup.MAX_LETTERS} characters, and {cleanup.MAX_WORD} of each word, are used")
+    if cleanup.is_placeholder(raw):
+        notes.append("stands for a missing name")
+        raw = ""
+    joined = cleanup.join_apart(raw)
+    if joined != raw:
+        notes.append(f"letters written apart: read as {joined}")
+        raw = joined
     nfkc = unicodedata.normalize("NFKC", raw).translate(_COMMAS)
     quoted = _CSV_QUOTES.match(nfkc)
     if quoted:                                  # a field of a CSV file: "Eddie ""Piolín"" Sotelo"
@@ -163,6 +183,7 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
     if repair_homoglyphs:
         s = mend_homoglyphs(s, notes)
 
+    places = epithets.places(s) if use_epithets else (0, (), False)
     if use_epithets:                            # Αλέξανδρος Β΄ = Alexander II
         s = _GREEK_NUMBER.sub(lambda m: " " + _GREEK_NUMERALS[m.group(1)] + " ", s)
     number, certain, reduced, thai_name, thai_number = None, False, "", "", 0
@@ -232,5 +253,5 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
     if order not in ("family-first", "given-first"):
         order = "comma" if family_size else "auto"
     return Normalized(raw, nfkc, " ".join(tokens), tokens, counts, primary, order, family_size, titles, aliases, notes,
-                      number=number or 0, number_certain=certain, reduced=reduced,
+                      number=number or 0, number_certain=certain, reduced=reduced, places=places,
                       filiation=tuple(fold_text(w.lower()) for w in filiation.groups()) if filiation else ())

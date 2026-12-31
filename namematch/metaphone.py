@@ -20,7 +20,7 @@ _DUTCH_SCH = re.compile(r"E[DMNR]|UY|OO")
 _AS_OS = re.compile(r"AS|OS")
 
 
-@lru_cache(maxsize=200_000)
+@lru_cache(maxsize=10_000)
 def double_metaphone(value):
     """Return the ``(primary, secondary)`` codes of *value*."""
     length = len(value)

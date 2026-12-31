@@ -40,7 +40,7 @@ def vectors(pairs):
     m, out = NameMatcher(use_evidence_model=False), []
     for a, b, label, *weight in pairs:
         r = m.match(a, b)
-        if r.organisation or r.best.exact or not r.best.variant_a:
+        if r.best.exact or not r.best.variant_a:
             continue
         e = evidence.evidence(r.a, r.b)
         if e:

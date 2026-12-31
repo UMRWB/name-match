@@ -24,7 +24,7 @@ def vectors(pairs):
     m, out = NameMatcher(use_arabic_model=False), []
     for a, b, label, *weight in pairs:
         r, found = m.match(a, b), arabic.pair(a, b)
-        if not found or r.organisation or r.best.exact:
+        if not found or r.best.exact:
             continue
         values = arabic.features(*found, r.best.score, r.score, r.best.odds, _numbers(r.a, r.b))
         if label and values[LEFT] >= 1 and values[CLASH] < 0 and r.score < 0.85:

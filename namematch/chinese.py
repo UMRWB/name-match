@@ -45,7 +45,7 @@ def _traditional_set():
     return frozenset(core()["t2s"][::2])
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def canonical(text):
     """One form for every way of writing the same characters: 澤 = 泽 = 沢."""
     return simplify(text).translate(_canonical_table())
@@ -66,7 +66,7 @@ def _loose_table():
     return out
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def loose(text):
     """canonical() that also unites the forms of Japanese lists (豊 = 丰, 斎 = 斉) and writes 佐々木 as 佐佐木."""
     text = re.sub("(.)々", r"\1\1", canonical(text))
@@ -125,10 +125,10 @@ class SpellingModel:
         self.counts, self.letters, self.chunks = counts, letters, chunks
         self.totals = {k: sum(v.values()) for k, v in counts.items()}
         self.chunk_total = sum(chunks.values()) or 1.0
-        self.background = lru_cache(maxsize=200_000)(self._background)
-        self.gains = lru_cache(maxsize=20_000)(self._gains)
-        self.near = lru_cache(maxsize=200_000)(self._near) if tolerant else lambda ch, chunk: self.unseen
-        self.initials = lru_cache(maxsize=20_000)(self._initials)
+        self.background = lru_cache(maxsize=10_000)(self._background)
+        self.gains = lru_cache(maxsize=10_000)(self._gains)
+        self.near = lru_cache(maxsize=10_000)(self._near) if tolerant else lambda ch, chunk: self.unseen
+        self.initials = lru_cache(maxsize=10_000)(self._initials)
 
     def word(self, chars, latin, longest=5):
         """(evidence per character, letters per character) of a transliterated word: 特 may stand for t, te, th or nothing."""
@@ -317,7 +317,7 @@ class Word(NamedTuple):
         return sum(self.gains) + (2.0 if self.known else 0.0)
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def fit_word(native, latin):
     found = models()[1].word(native, latin)
     if not found:

@@ -134,7 +134,7 @@ def word_features(a, b, given, edit):
             float(x[0] == y[0]) + (x[1] == y[1]), max(len(a), len(b)), abs(len(a) - len(b)), float(given)]
 
 
-@lru_cache(maxsize=200_000)
+@lru_cache(maxsize=10_000)
 def word_odds(a, b, given=False):
     """Log-odds that two different words (plain letters) are spellings of one name."""
     if a > b:

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Optional
 
-from . import arabic, chinese, eastasian, evidence, foreign, organisation, variants
+from . import arabic, chinese, eastasian, epithets, evidence, foreign, strangers, variants
 from .config import ORDERS, Config
 from .metrics import jaro_winkler
 from .normalize import normalize
@@ -88,25 +88,16 @@ class ParsedName:
 
     def __init__(self, raw, order, norm, variants, config):
         self.raw, self.order, self.norm, self.variants, self.config = raw, order, norm, variants, config
-        self.is_organisation = organisation.looks_like_organisation(raw)
         self.has_muhammad = any(is_muhammad(t) for v in variants for t in v.tokens)
-        self._organisation = None
         self.embedding = None
 
     def __repr__(self):
         return f"ParsedName({self.raw!r}, {len(self.variants)} variant(s))"
 
-    def as_organisation(self):
-        """The name read as an organisation (:class:`namematch.organisation.OrgName`)."""
-        if self._organisation is None:
-            self._organisation = organisation.parse(self.raw, self.config)
-        return self._organisation
-
     def to_dict(self):
         n = self.norm
         return {"raw": self.raw, "clean": n.clean, "script": n.primary, "scripts": n.counts, "titles": n.titles,
-                "aliases": n.aliases, "notes": n.notes, "organisation": bool(self.is_organisation),
-                "variants": [v.to_dict() for v in self.variants]}
+                "aliases": n.aliases, "notes": n.notes, "variants": [v.to_dict() for v in self.variants]}
 
 
 # ------------------------------------------------------------------ results
@@ -126,6 +117,8 @@ class Alignment:
     homophones: bool = False
     odds: float = 0.0               # what the general model says
     evidence: object = None         # the words that it paired
+    arabic_odds: Optional[float] = None     # what the models of Arabic names and of spelling variants say, when they apply
+    variant_odds: Optional[float] = None
     conflict: bool = False          # each name has a word that the other lacks
     notes: list = field(default_factory=list)
     variant_a: Optional[Variant] = None
@@ -142,7 +135,6 @@ class MatchResult:
     decision: str                   # match, review or no_match
     best: Alignment
     rules: list                     # rules that contributed, e.g. nickname, initial, name-pack
-    organisation: bool = False
     calibration: Optional[tuple] = None     # (script, operating point)
 
     @property
@@ -168,8 +160,7 @@ class MatchResult:
         out = {
             "name_a": self.a.raw, "name_b": self.b.raw, "score": self.score, "raw_score": self.raw_score,
             "decision": self.decision, "surname_score": self.surname_score, "given_score": self.given_score,
-            "rules": self.rules, "notes": b.notes, "organisation": self.organisation,
-            "roles": {"a": b.role_a, "b": b.role_b},
+            "rules": self.rules, "notes": b.notes, "roles": {"a": b.role_a, "b": b.role_b},
             "surname": b.family.to_dict() if b.family else None, "given": b.given.to_dict() if b.given else None}
         if self.calibration:
             out["calibration"] = {"script": self.calibration[0], "threshold": self.calibration[1]}
@@ -311,7 +302,7 @@ class NameMatcher:
         parsed = self._parse_cache.get(key)
         if parsed is None:
             parsed = self._parse_cache[key] = self._parse(name, order)
-            if len(self._parse_cache) > 50_000:
+            if len(self._parse_cache) > 5_000:
                 self._parse_cache.popitem(last=False)
         return parsed
 
@@ -353,7 +344,7 @@ class NameMatcher:
                     variants[-1].nickname = True
                     sub = self._normalize(f"{alias} {norm.tokens[-1]}")
                     variants.append(Variant(f"alias “{alias}” with the surname", sub, transliterate(sub, cfg)))
-        return ParsedName(norm.raw, order, norm, variants, cfg)
+        return ParsedName("" if text is None else str(text), order, norm, variants, cfg)
 
     def _add_readings(self, variants, norm):
         for source in (eastasian, foreign):
@@ -535,14 +526,7 @@ class NameMatcher:
         *order_a* / *order_b* force the name order (``family-first`` or ``given-first``) of string arguments.
         """
         pa, pb = self._parsed(a, order_a), self._parsed(b, order_b)
-        mode = self._config.entity_type
-        evidence = pa.is_organisation + pb.is_organisation if mode == "auto" else 0
-        if mode == "organisation" or evidence >= 2:
-            return self._match_organisations(pa, pb)
-        person = self._match_persons(pa, pb)
-        if evidence == 1:                       # one ambiguous word such as "plant" or "bank"
-            return max(person, self._match_organisations(pa, pb), key=lambda r: r.score)
-        return person
+        return self._match_parsed(pa, pb)
 
     def score(self, a, b):
         """Only the score of :meth:`match`."""
@@ -564,7 +548,7 @@ class NameMatcher:
             raise ValueError("this ParsedName was created under a different configuration; parse the name again")
         return name
 
-    def _match_persons(self, pa, pb):
+    def _match_parsed(self, pa, pb):
         c = self._config
         drop_a = c.use_muhammad and pa.has_muhammad and not pb.has_muhammad
         drop_b = c.use_muhammad and pb.has_muhammad and not pa.has_muhammad
@@ -605,11 +589,35 @@ class NameMatcher:
                     score = self._evidence_score(pa, pb, best, best.odds + evidence.TWO_SCRIPTS)
                 elif c.use_variant_model:
                     score = self._weigh_variants(pa, pb, best, score)
+        if c.use_stranger_model and score >= strangers.GATE and not best.exact:
+            score = self._weigh_strangers(pa, pb, best, raw, score)
         na, nb = pa.norm.number, pb.norm.number
         if na and nb and na != nb and score > c.number_cap and (pa.norm.number_certain or pb.norm.number_certain):
             score = c.number_cap
             best.notes.append(f"different regnal or generational numbers ({na} vs {nb}) → capped at {c.number_cap:g}")
+        if pa.norm.places[1] or pb.norm.places[1]:
+            ceiling, why = self._place_ceiling(pa.norm, pb.norm)
+            if score > ceiling:
+                score = ceiling
+                best.notes.append(f"{why} → capped at {ceiling:g}")
         return MatchResult(pa, pb, score, raw, self.decide(score), best, _fired_rules(best), calibration=calibration)
+
+    def _weigh_strangers(self, pa, pb, best, raw, score):
+        """The score after the check for look-alikes: the closest strangers of a long list. It never lifts a score over a cap."""
+        values = strangers.features(pa, pb, best, raw, score, best.arabic_odds, best.variant_odds)
+        if values is None:
+            return score
+        odds = strangers.log_odds(values)
+        new = strangers.to_score(odds, best.score >= 1)
+        if best.variant_odds is not None:               # learned from genealogists, who know spellings better than this check does
+            new = (new + score) / 2
+        elif best.arabic_odds is not None:
+            new = min(new, score)
+        if new > score and (any("capped at" in n for n in best.notes) or evidence.different_syllables(pa, pb)
+                            or best.evidence and evidence.other_root(best.evidence, best)):
+            return score
+        best.notes.append(f"look-alike check: log-odds {odds:+.1f} ({score:.2f} → {new:.2f})")
+        return new
 
     def _weigh_chinese(self, pa, pb, best):
         """Score of a Chinese name against a Latin one from all evidence, or None when the model does not apply."""
@@ -625,6 +633,7 @@ class NameMatcher:
         if e is None:
             return None
         odds = chinese.log_odds(chinese.features(e, best))
+        best.odds = odds
         best.notes += chinese.describe(e, odds)
         if chinese.surname_only(e, best):
             best.notes.append(f"nothing links the given names → capped at {c.surname_only_cap:g}")
@@ -667,6 +676,7 @@ class NameMatcher:
         if not readings:
             return None
         odds = arabic.log_odds(arabic.features(*readings, best.score, score, best.odds, _numbers(pa, pb)))
+        best.arabic_odds = odds
         best.notes += arabic.describe(*readings, odds)
         ceiling, why = self._ceiling(pa, pb) if c.use_conflicts else (1.0, "")
         score = chinese.to_score(odds, 0.5)
@@ -698,6 +708,7 @@ class NameMatcher:
             return score
         values = self._variant_features(pa, pb, best, found, score)
         odds = variants.log_odds(values)
+        best.variant_odds = odds
         best.notes += variants.describe(found, odds)
         if variants.unsupported(values):
             odds = min(odds, best.odds)                                 # a shared first name says nothing about the surnames
@@ -748,6 +759,21 @@ class NameMatcher:
             return c.number_cap, "different numbers"
         return 1.0, ""
 
+    def _place_ceiling(self, na, nb):
+        """(highest possible score, reason) for names of which at least one has a place: Otto, Count of Lippe."""
+        c, ((words_a, places_a, title_a), (words_b, places_b, title_b)) = self._config, (na.places, nb.places)
+        near = lambda x, others: any(self._sim(Token(translit_word(x) or x), Token(translit_word(y) or y)).score >= 0.8 for y in others)
+        if places_a and places_b:
+            if any(near(p, places_b) for p in places_a):
+                return 1.0, ""
+            return (c.place_cap if min(words_a, words_b) < 2 else c.lone_title_cap,
+                    f"different places ({' '.join(places_a)} vs {' '.join(places_b)})")
+        words, places, title, other = (words_a, places_a, title_a, nb) if places_a else (words_b, places_b, title_b, na)
+        if (words == 1 and title and other.primary == "Latin" and not other.titles and epithets.plain_name(other.tokens)
+                and not any(near(p, other.tokens) for p in places)):
+            return c.lone_title_cap, "one name with a title against a longer name"
+        return 1.0, ""
+
     def _calibrate(self, score, best):
         """Move the script's own operating point onto the global threshold (monotone, so ranking is unchanged)."""
         c = self._config
@@ -766,26 +792,6 @@ class NameMatcher:
         t = c.threshold
         score = t + (score - point) * (1 - t) / (1 - point) if score >= point else score * t / point
         return min(1.0, max(0.0, score)), (script, point)
-
-    def _match_organisations(self, pa, pb):
-        x, y = pa.as_organisation(), pb.as_organisation()
-        part, notes, rules = organisation.compare(x, y, self._sim, self._config)
-        notes.insert(0, f"organisation mode: legal forms removed — A: {', '.join(x.forms) or 'none'}; "
-                        f"B: {', '.join(y.forms) or 'none'}")
-        score = part.score
-        exact = bool(x.words) and x.words == y.words
-        if not exact and organisation.is_translated(x, y, part):
-            point, t = self._config.organisation_translated, self._config.threshold
-            score = t + (score - point) * (1 - t) / (1 - point) if score >= point else score * t / point
-            notes.append(f"names in two languages: operating point {point:g} moved to {t:g}")
-        if exact:
-            score = 1.0 if not x.classes or not y.classes or x.classes & y.classes else max(score, 0.95)
-            notes.append("exact match after legal-form removal")
-        best = Alignment(score, None, part, "ORG", "ORG", f"organisation core “{' '.join(x.words)}”",
-                         f"organisation core “{' '.join(y.words)}”", exact=exact, notes=notes,
-                         variant_a=pa.variants[0], variant_b=pb.variants[0])
-        return MatchResult(pa, pb, score, part.score, self.decide(score), best, list(dict.fromkeys(_fired_rules(best) + rules)),
-                           organisation=True)
 
 
 def _patronymics_present(ta, tb):
@@ -817,7 +823,7 @@ def _fired_rules(best):
     return list(out)
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def _script_class(raw):
     found = {RAW_SCRIPT[c] for c in raw}
     for script in _CALIBRATED:

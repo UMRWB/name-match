@@ -1,4 +1,4 @@
-"""Cross-script matching of personal and organisation names, using only the Python standard library.
+"""Cross-script matching of people's names, using only the Python standard library.
 
 >>> import namematch
 >>> namematch.match("陈大文", "Chan Tai Man").decision
@@ -9,7 +9,7 @@ and use :meth:`NameMatcher.index` to search in a list of names.
 """
 from functools import lru_cache
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 from .adjudication import LLMAdjudicator, RuleAdjudicator, adjudicate
 from .classifier import MetaClassifier

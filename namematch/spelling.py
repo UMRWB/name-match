@@ -42,7 +42,7 @@ INDIC_LETTERS = _INDIC | {"arab"}                   # South Asian names spell in
 _HIRAGANA = {c: c + 0x60 for c in range(0x3041, 0x3097)}
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def clean(kind, word):
     """A native word in the form the models use."""
     word = unicodedata.normalize("NFC", word.lower())
@@ -62,7 +62,7 @@ def clean(kind, word):
     return word
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def units(kind, word):
     """The pieces of a cleaned word that produce Latin letters."""
     if kind == "hang":
@@ -73,7 +73,7 @@ def units(kind, word):
     return tuple(pattern.findall(word)) if pattern else tuple(word)
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def latin(word):
     """A Latin word in plain letters: Müller -> muller."""
     return NON_LATIN.sub("", translit_word(word.lower()))
@@ -152,7 +152,7 @@ class _Pack:
         """The four most probable spellings of a unit: ((log-probability, letters), ...)."""
         return tuple(sorted(((gain - self.letter_cost(t), t) for t, gain in self.options(kind, unit).items()), key=lambda x: (-x[0], x[1]))[:4])
 
-    @lru_cache(maxsize=100_000)
+    @lru_cache(maxsize=10_000)
     def letter_cost(self, text):
         return sum(self.letters.get(c, 7.0) for c in text)
 
@@ -175,14 +175,14 @@ def pack():
     return _Pack()
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def surprise(word):
     """-log probability of a Latin word among all names: small for John, large for a rare word."""
     p = pack()
     return -math.log(0.5 * p.common.get(word, 0.0) + 0.5 * math.exp(-p.letter_cost(word)) + 1e-30)
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def dictionary(kind, word):
     """{Latin spelling: probability} of a frequent native word."""
     value = pack().sections[kind + " words"].get(word)
@@ -193,7 +193,7 @@ def dictionary(kind, word):
     return {s: n / total for s, n in items}
 
 
-@lru_cache(maxsize=300_000)
+@lru_cache(maxsize=10_000)
 def _letters_fit(kind, word, text):
     """(log-likelihood ratio, worst stretch, start) of the best alignment of a cleaned native word with Latin letters."""
     us, size, p = units(kind, word), len(text), pack()
@@ -238,7 +238,7 @@ def _letters_fit(kind, word, text):
     return rows[n][size], worst, gain
 
 
-@lru_cache(maxsize=300_000)
+@lru_cache(maxsize=10_000)
 def fit(kind, word, text):
     """(value, worst stretch, known, start) of a native word against a Latin word; value is a log-likelihood ratio.
 
@@ -253,7 +253,7 @@ def fit(kind, word, text):
     return value + excess, worst, -1.0 if known else 0.0, start
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def likely(kind, word, count=6):
     """[(Latin spelling, log-probability relative to the best one)] of a cleaned native word."""
     p, us = pack(), units(kind, word)[:40]
@@ -282,7 +282,7 @@ def likely(kind, word, count=6):
     return tuple(sorted(found.items(), key=lambda x: (-x[1], x[0]))[:count])
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def guess(kind, native):
     """The most probable Latin spelling, as a tuple, of a word that the dictionaries lack: often because its letters tell it."""
     return tuple(s for s, _ in likely(kind, clean(kind, native), 1))
@@ -322,7 +322,7 @@ def compare(a, b):
     return _compare_same(a.kind, a.native, a.plain, b.kind, b.native, b.plain)
 
 
-@lru_cache(maxsize=300_000)
+@lru_cache(maxsize=10_000)
 def _compare_same(kind_a, native_a, plain_a, kind_b, native_b, plain_b):
     a, b = Piece(kind_a, native_a, plain_a), Piece(kind_b, native_b, plain_b)
     if kind_a == kind_b == "latn":

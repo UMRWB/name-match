@@ -90,7 +90,7 @@ def _elided(x, y):
     return all(ch in rest for ch in s)
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def _muhammad_spelling(text):
     return bool(_MUHAMMAD.fullmatch(text))
 
@@ -101,7 +101,7 @@ def is_muhammad(t):
 
 # ------------------------------------------------------------------ name reference pack
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def pack_key(text):
     """Spelling as it is stored in the name reference pack."""
     s = text.lower()
@@ -159,7 +159,7 @@ _CHANNELS = {"indic": indic.similarity, "japanese": eastasian.japanese_similarit
 class TokenScorer:
     """Scores token pairs under one configuration, with a cache."""
 
-    def __init__(self, cfg, cache_size=500_000):
+    def __init__(self, cfg, cache_size=30_000):
         self.cfg = cfg
         self._cache = {}
         self._cache_size = cache_size

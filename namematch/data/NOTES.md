@@ -5,6 +5,52 @@ port itself. The third part is the app's own build log: what each stage does, wh
 Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
 not measured again. "This app", "the page" and "browser" there refer to the HTML app.
 
+## People only, and fewer false alarms in long lists (version 1.7)
+
+A stress test of version 1.6 showed what single pairs do not: a search in a long list found a false match for most people, and some changes to a name hid it.
+
+**Organisations are gone.** The module, its vocabulary, its settings and `--entity-type` were removed; the names of people get the same decisions
+as before (0 of 16,099 development pairs changed). Configuration files with an `organisation_…` setting or `entity_type` are refused as unknown.
+Passages about organisations further down describe earlier versions.
+
+**The check for look-alikes** (`strangers.py`). All models were trained on pairs of names, but a search compares a name with thousands of others and keeps the most
+similar strangers, which such pairs hardly contain. So 2,400 people were looked up among 40,000 names of other people, and 1,200 more among another 40,000, and a
+last model (400 small trees) learned from the best hits together with ordinary pairs. It looks at every pair that scores 0.60 or more and is not
+the same name letter by letter. Its inputs are the evidence of the earlier models, their scores, the scripts, how much of the names is
+covered, how common the words are, and whether one name is a single word. It may raise a score, but not above the cap of a rule, nor for words that are known to be other names.
+
+- The people and the lists must come from different parts of the data. The first try used one part, and its "strangers" included Joseph Stalin and 约瑟夫·斯大林.
+- Pairs of Western spelling variants (Schneider, Snyder) keep half of the score of the model for them, which was trained on pairs marked
+  by people; and Arabic names are never raised.
+
+| 500 people who are not in the list | 1.6 | 1.7 |
+|---|---|---|
+| False match in 1,000 / 10,000 / 100,000 names | 5 / 23 / 60% | 1 / 12 / 36% |
+| Match or review | 23 / 62 / 92% | 13 / 43 / 83% |
+| The other spelling is found as a match in 100,000 names, when it is there | 85.6% | 86.2% |
+
+| Held-out pairs, wrong decisions (people only) | Pairs | 1.6 | 1.7 | False matches | Missed |
+|---|---|---|---|---|---|
+| Names in 66 languages | 67,808 | 3,095 | 3,159 | 250 → 166 | 2,845 → 2,993 |
+| Older sets | 18,476 | 465 | 456 | 148 → 124 | 317 → 332 |
+| English, one word differs | 13,302 | 1,517 | 1,470 | 933 → 790 | 584 → 680 |
+| Arabic | 10,956 | 656 | 662 | 142 → 130 | 514 → 532 |
+
+On single pairs it is therefore a trade: 18% fewer false matches, 7% more missed pairs, and about the same number of errors (5,733 and 5,747). The gain is in lists.
+Two common surnames that differ by a letter lose most: 53% of the true variants match (65% before) and 37% go to review.
+
+**Names in disguise** (`cleanup.py`, `normalize.py`, `epithets.py`)
+
+- Letters written apart (J o h n  S m i t h, J.o.h.n) are joined where the gaps or capitals show the words. Initials stay as they are.
+- Look-alike letters are replaced in both directions, by whole words too (Сох in Cyrillic letters next to a Latin word is Cox).
+- Two titles with different places cap the score at 0.60: Frederick I, Duke of Austria is not Frederick I, Duke of Württemberg.
+- Names are cut to 500 characters and words to 80, so that a million letters take 0.05 s; before, one Cyrillic word of 1,000 took 2 s, and time grew with the square.
+- Unknown, N/A, 不详 and similar words are no name: the score is 0, also against themselves.
+
+**Files** (`files.py`). Input that cannot be read with certainty is refused with its line; every row keeps its place in the output. The README has the details.
+
+**Memory.** The stores of earlier results hold 10,000 entries each (up to 300,000 before). New pairs are as fast, a search takes about a tenth longer.
+
 ## Smaller, faster, and names in two scripts (version 1.6)
 
 The data had grown to 7.75 MB and 258 MB of memory, and a search in a list compared the query with up to 1,500 names.
@@ -570,5 +616,5 @@ Data: Wikidata labels (CC0) for katakana and Hangul pairs, JMnedict (EDRDG, CC B
 - Short Chinese names in dialect or foreign spelling are the weakest case for people (held-out recall 73%): Hong Kong names often pair an English given name with a Chinese one, and rare Hokkien or Teochew spellings (Khaw = 许) are not in the training names.
 - Name order is inferred by testing both orders and penalising a swap by 4%. A Western given name that is also a Chinese surname can resolve ambiguously: set the order hint when you know it.
 - Latin-to-Latin variants between Slavic romanisations (Topuzidis vs Topuzydys) are only recovered when a Cyrillic original or the name pack provides the link. There is no Beider-Morse implementation.
-- Translated organisation names are only recognised when their words are in the vocabulary (mostly Russian, Ukrainian, Belarusian and English); about a quarter of the OFAC aliases are still missed. Japanese irregular readings, and Tamil and Bengali (where namesakes are common) remain the weakest cases; see rounds 3 and 6 above.
+- Japanese irregular readings, and Tamil and Bengali (where namesakes are common) remain the weakest cases; see rounds 3 and 6 above.
 - Heteronyms, regional variants (Hakka, Teochew, Thai romanisation), Sinhala, Thai, Khmer, Burmese and other Southeast Asian scripts are handled by the generic table only and have not been evaluated.

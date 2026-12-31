@@ -99,7 +99,7 @@ def translit_char(ch):
     return ch if ord(ch) < 128 else _translit_table().get(ord(ch), "")
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def translit_word(word):
     """ICU-style table transliteration, letters a-z only."""
     return NON_LATIN.sub("", "".join(map(translit_char, word)).lower())
@@ -154,7 +154,7 @@ def syllables():
     return out
 
 
-@lru_cache(maxsize=100_000)
+@lru_cache(maxsize=10_000)
 def segment(s):
     """Split concatenated syllables (weiming -> wei, ming) into the fewest pieces; None if impossible."""
     n = len(s)
@@ -169,7 +169,7 @@ def segment(s):
     return best[n] if best[n] and len(best[n]) >= 2 else None
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def is_pinyin(word):
     """The word consists of one or more Pinyin syllables."""
     inventory = pinyin_syllables()
@@ -276,7 +276,7 @@ _CYRILLIC_ENDINGS = {
 _MAX_READINGS = 48
 
 
-@lru_cache(maxsize=50_000)
+@lru_cache(maxsize=10_000)
 def cyrillic_readings(word):
     """Romanisations of a Cyrillic word under several systems (BGN, ISO 9, GOST, national standards)."""
     if not _CYRILLIC_WORD.fullmatch(word):
@@ -332,7 +332,7 @@ _polish = rules(
     (r"ck$", "k"), (r"(sk|ck|zk)([iy]|ij|iy|yi)$", r"\1y"))
 
 
-@lru_cache(maxsize=200_000)
+@lru_cache(maxsize=10_000)
 def latin_slavic_fold(s):
     """Slavic fold for spellings that are already Latin (Polish, Czech, German conventions)."""
     return slavic_fold(_polish(s))

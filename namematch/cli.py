@@ -13,10 +13,12 @@ from importlib.resources import files
 from . import __version__, report
 from .adjudication import PROMPT_VERSION, LLMAdjudicator, RuleAdjudicator, adjudicate
 from .classifier import MetaClassifier
-from .config import ENTITY_TYPES, ORDERS, Config
+from .config import ORDERS, Config
 from .embedding import EmbeddingClient, local_cosine
 from .endpoints import EndpointError
-from .evaluation import Evaluation, load_pairs, read_table, score_many, tamga_sample, wikidata_sample, write_pairs
+from .cleanup import is_placeholder
+from .evaluation import Evaluation, load_pairs, score_many, tamga_sample, wikidata_sample, write_pairs
+from .files import check_names, name_columns, read_file, read_table, safe_cell, unused
 from .golden import generate_golden, generate_names
 from .index import NameIndex, benchmark
 from .matcher import NameMatcher
@@ -41,8 +43,6 @@ def _build_config(args):
         changes[name.strip()] = Config.parse_value(name.strip(), value)
     if args.threshold is not None:
         changes["threshold"] = args.threshold
-    if args.entity_type:
-        changes["entity_type"] = args.entity_type
     return config.replace(**changes)
 
 
@@ -74,11 +74,12 @@ def _progress(label):
     return show
 
 
-def _read_text(path):
-    if path == "-":
-        return sys.stdin.read()
-    with open(path, encoding="utf-8-sig", newline="") as fh:
-        return fh.read()
+def _read(path, read, *args):
+    """What *read* makes of a file; its complaints with the name of the file."""
+    try:
+        return read(*args)
+    except ValueError as e:
+        raise UsageError(f"{'standard input' if path == '-' else path}: {e}") from None
 
 
 def _open_output(path):
@@ -99,21 +100,22 @@ def _jobs(args, n):
     return (os.cpu_count() or 1) if n >= _PARALLEL_FROM else 1
 
 
-def _read_names(path, column):
-    """[(name, row or None)] from a text file (one name per line) or, with a column, a CSV / TSV file."""
-    text = _read_text(path)
+def _read_names(path, column, encoding=None):
+    """[(name, row number, record or None)] from a text file (one name per line) or, with a column, a CSV / TSV file."""
+    text = _read(path, read_file, path, encoding)
     if column is None and not path.lower().endswith((".csv", ".tsv")):
-        return [(line.strip(), None) for line in text.lstrip("\ufeff").splitlines() if line.strip()]
-    delimiter = "\t" if "\t" in text.split("\n", 1)[0] else ","
-    reader = csv.DictReader(text.lstrip("\ufeff").splitlines(keepends=True), delimiter=delimiter)
-    header = reader.fieldnames or []
+        return [(line.strip(), i, None) for i, line in enumerate(text.splitlines(), 1) if line.strip()]
+    table = _read(path, read_table, text, lambda row: True)
+    header = table.header or []
     if column is None:
-        column = next((h for h in header if h.strip().lower() in ("name", "full_name", "fullname")), None)
+        column = next((h for h in header if h.lower() in ("name", "full_name", "fullname", "full name")), None)
         if column is None:
             raise UsageError(f"{path}: no 'name' column; choose one with --column ({', '.join(header)})")
     elif column not in header:
         raise UsageError(f"{path}: no column {column!r}; available: {', '.join(header)}")
-    return [(row[column].strip(), row) for row in reader if (row[column] or "").strip()]
+    at = header.index(column)
+    _read(path, check_names, table, at)
+    return [(row[at].strip(), i, dict(zip(header, row))) for i, row in enumerate(table.rows, 1) if row[at].strip()]
 
 
 # ------------------------------------------------------------------ commands
@@ -193,33 +195,38 @@ def cmd_parse(args, matcher):
 
 
 def cmd_batch(args, matcher):
-    head, rows = read_table(_read_text(args.file))
-    head = head or [f"column_{i + 1}" for i in range(max(map(len, rows), default=0))]
-    named = [h.replace("_", "") for h in head]
-    ia = next((named.index(h) for h in ("namea", "a") if h in named), 0)
-    ib = next((named.index(h) for h in ("nameb", "b") if h in named), 1)
-    if len(head) < 2:
-        raise UsageError(f"{args.file}: two name columns are needed")
-    rows = [r + [""] * (len(head) - len(r)) for r in rows]
-    pairs = [(r[ia], r[ib]) for r in rows]
-    if head[0] == "column_1":
+    table = _read(args.file, read_table, _read(args.file, read_file, args.file, args.encoding))
+    ia, ib, certain = _read(args.file, name_columns, table, args.column_a, args.column_b)
+    _read(args.file, check_names, table, ia, ib)
+    head, rows = table.header, table.rows
+    if not certain and not (args.column_a and args.column_b):
+        print(f"no header with name_a and name_b: columns {ia + 1} and {ib + 1} are compared, from the first line on", file=sys.stderr)
+    if not head:
+        head = [f"column_{i + 1}" for i in range(len(rows[0]))]
         head[ia], head[ib] = "name_a", "name_b"
+    pairs = [(r[ia], r[ib]) for r in rows]
+    missing = [any(is_placeholder(n) or not any(c.isalpha() for c in n) for n in p) for p in pairs]
     out = _open_output(args.output) if args.output else sys.stdout
+    cell = str if args.keep_formulas else safe_cell
     try:
         writer = None if args.json else csv.writer(out, lineterminator="\n")
-        extra = ("score", "decision", "surname_score", "given_score", "rules")
+        extra = unused(("score", "decision", "surname_score", "given_score", "rules"), head)
         if writer:
-            writer.writerow([*head, *extra])
-        for row, (score, decision, fam, giv, rules) in zip(rows, score_many(matcher, pairs, _jobs(args, len(pairs)))):
+            writer.writerow([*map(cell, head), *extra])
+        for row, none, (score, decision, fam, giv, rules) in zip(rows, missing, score_many(matcher, pairs, _jobs(args, len(pairs)))):
             values = (round(score, 6), decision, fam if fam is None else round(fam, 6), giv if giv is None else round(giv, 6))
+            if none:                                    # nothing was compared, which is not the same as no match
+                values, rules = (None, "no_name", None, None), []
             if writer:
-                writer.writerow([*row, *("" if v is None else v for v in values), "; ".join(rules)])
+                writer.writerow([*map(cell, row), *("" if v is None else v for v in values), "; ".join(rules)])
             else:
                 record = {**dict(zip(head, row)), **dict(zip(extra, (*values, rules)))}
                 out.write(json.dumps(record, ensure_ascii=False) + "\n")
     finally:
         if out is not sys.stdout:
             out.close()
+    if any(missing):
+        print(f"{sum(missing)} of {len(rows)} rows lack a name (decision no_name)", file=sys.stderr)
     if args.output:
         print(f"{len(rows)} pairs written to {args.output}", file=sys.stderr)
 
@@ -228,15 +235,15 @@ def _load_index(args, matcher):
     if args.list and args.generate:
         raise UsageError("use either --list or --generate")
     if args.list:
-        names = _read_names(args.list, args.column)
+        names = _read_names(args.list, args.column, args.encoding)
     elif args.generate:
-        names = [(n, None) for n in generate_names(args.generate, args.seed)]
+        names = [(n, i, None) for i, n in enumerate(generate_names(args.generate, args.seed), 1)]
     else:
-        names = [(n, None) for n in samples()["screening_list"]]
+        names = [(n, i, None) for i, n in enumerate(samples()["screening_list"], 1)]
     start = time.perf_counter()
     index = NameIndex(matcher)
-    for name, meta in names:
-        index.add(name, meta)
+    for name, row, record in names:
+        index.add(name, (row, record))
     if not len(index):
         raise UsageError("the name list is empty")
     print(f"indexed {len(index)} names ({index.key_count} keys) in {time.perf_counter() - start:.1f} s", file=sys.stderr)
@@ -254,14 +261,14 @@ def cmd_screen(args, matcher):
             found = index.search(query, args.top, args.max_candidates, args.min_score)
         if args.json:
             print(json.dumps({"query": query, "candidates": found.candidates, "hits": [
-                {"row": h.id + 1, "name": h.name, "score": h.score, "decision": h.decision,
-                 **({"record": h.meta} if h.meta else {})} for h in found.hits]}, ensure_ascii=False))
+                {"row": h.meta[0], "name": h.name, "score": h.score, "decision": h.decision,
+                 **({"record": h.meta[1]} if h.meta[1] else {})} for h in found.hits]}, ensure_ascii=False))
         else:
             print(f"{query}\n{report.render_hits(found, f' in {1000 * (time.perf_counter() - start):.0f} ms')}\n", flush=True)
 
     queries = list(args.queries)
     if args.queries_file:
-        queries += [n for n, _ in _read_names(args.queries_file, args.queries_column)]
+        queries += [n for n, *_ in _read_names(args.queries_file, args.queries_column, args.encoding)]
     for q in queries:
         run(q)
     if not queries:
@@ -288,9 +295,7 @@ def _load_evaluation_set(args, matcher):
     if args.dataset == "wikidata":
         return wikidata_sample(), ("Wikidata labels (CC0), categories are language codes; labels are noisy, and the bundled Han, "
                                    "katakana and Hangul dictionaries contain some of these names")
-    pairs = load_pairs(args.dataset)
-    if matcher.config.entity_type == "person":
-        pairs = [p for p in pairs if p.entity_type == "person"]
+    pairs = _read(args.dataset, load_pairs, args.dataset, True, args.encoding)
     if not pairs:
         raise UsageError(f"{args.dataset}: no usable pairs")
     return pairs, f"{args.dataset}: thresholds tuned on the same pairs are optimistic; --calibrate holds half of them out"
@@ -407,7 +412,6 @@ def build_parser():
     g.add_argument("--config", metavar="FILE", help="JSON file with settings (see 'namematch config')")
     g.add_argument("--set", metavar="NAME=VALUE", action="append", help="change one setting; may be repeated")
     g.add_argument("--threshold", type=float, help="shortcut for --set threshold=...")
-    g.add_argument("--entity-type", choices=ENTITY_TYPES, help="shortcut for --set entity_type=...")
     as_json = argparse.ArgumentParser(add_help=False)
     as_json.add_argument("--json", action="store_true", help="machine-readable output")
     jobs = argparse.ArgumentParser(add_help=False)
@@ -431,7 +435,9 @@ def build_parser():
     judge = argparse.ArgumentParser(add_help=False)
     judge.add_argument("--adjudicate", choices=("rules", "llm"), help="settle grey-zone pairs with offline rules or an LLM")
     judge.add_argument("--min-confidence", type=float, default=0.6, help="confidence an adjudicator needs to change a result")
-    names = argparse.ArgumentParser(add_help=False)
+    encoding = argparse.ArgumentParser(add_help=False)
+    encoding.add_argument("--encoding", help="encoding of the input files (default: UTF-8, or UTF-16 with its mark)")
+    names = argparse.ArgumentParser(add_help=False, parents=[encoding])
     g = names.add_argument_group("name list (default: a small built-in sample)")
     g.add_argument("--list", metavar="FILE", help="one name per line, or CSV / TSV with a name column; - for stdin")
     g.add_argument("--column", help="name column of a CSV / TSV list")
@@ -439,7 +445,7 @@ def build_parser():
     g.add_argument("--seed", type=int, default=99, help="seed for --generate")
     g.add_argument("--max-candidates", type=_positive, default=100, help="names scored per query")
 
-    parser = argparse.ArgumentParser(prog="namematch", description="Match personal and organisation names across scripts.")
+    parser = argparse.ArgumentParser(prog="namematch", description="Match people's names across scripts.")
     parser.add_argument("--version", action="version", version=f"namematch {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
@@ -463,8 +469,12 @@ def build_parser():
     p.add_argument("names", nargs="+", metavar="NAME")
     p.add_argument("--order", choices=ORDERS, default="auto", help="name order")
 
-    p = add("batch", cmd_batch, "score every pair of a CSV / TSV file", as_json, jobs)
-    p.add_argument("file", help="file with columns name_a and name_b (or the first two columns); - for stdin")
+    p = add("batch", cmd_batch, "score every pair of a CSV / TSV file", as_json, jobs, encoding)
+    p.add_argument("file", help="file with columns name_a and name_b (without a header: the first two columns); - for stdin")
+    p.add_argument("--column-a", metavar="COLUMN", help="title or number of the column with the first name")
+    p.add_argument("--column-b", metavar="COLUMN", help="title or number of the column with the second name")
+    p.add_argument("--keep-formulas", action="store_true", help="write cells that begin with = + - @ unchanged; without it they get an apostrophe, "
+                   "because a spreadsheet program would run them")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of to stdout")
 
     p = add("screen", cmd_screen, "search names in a list", as_json, names)
@@ -478,7 +488,7 @@ def build_parser():
     p = add("benchmark", cmd_benchmark, "compare indexed search with brute force", as_json, names)
     p.add_argument("--runs", type=_positive, default=8, help="number of queries")
 
-    p = add("evaluate", cmd_evaluate, "measure accuracy on labelled pairs", as_json, jobs, judge, llm, embed, network)
+    p = add("evaluate", cmd_evaluate, "measure accuracy on labelled pairs", as_json, jobs, encoding, judge, llm, embed, network)
     p.add_argument("dataset", nargs="?", default="synthetic",
                    help="synthetic, tamga, wikidata, or a CSV / TSV / JSONL file (name_a, name_b, label, category)")
     p.add_argument("--seed", type=int, default=42, help="seed of the synthetic set")
