@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import csv
-import io
 import json
 import math
 import os
@@ -12,7 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from . import adjudication
+from . import adjudication, files
 from .classifier import MetaClassifier, features
 from .endpoints import EndpointError
 from .matcher import MATCH, NameMatcher
@@ -28,7 +27,6 @@ class LabelledPair:
     category: str = "imported"
     note: str = ""
     id: object = None
-    entity_type: str = "person"
 
 
 @dataclass
@@ -361,7 +359,7 @@ def _label(value):
 
 
 def parse_jsonl(text):
-    """One JSON object per line: name_a, name_b and same_entity (tamga-benchmark) or label."""
+    """One JSON object per line: name_a, name_b and same_entity (tamga-benchmark) or label; only pairs of people."""
     out = []
     for i, line in enumerate(text.splitlines()):
         try:
@@ -372,27 +370,13 @@ def parse_jsonl(text):
             continue
         a, b = o.get("name_a") or o.get("a"), o.get("name_b") or o.get("b")
         label = _label(next((o[k] for k in ("same_entity", "label", "match") if o.get(k) is not None), ""))
-        if not a or not b or label is None:
+        if not a or not b or label is None or str(o.get("entity_type") or "person").lower() != "person":
             continue
         tags = o.get("phenomena") or []
         category = next((t for t in tags if not re.match(r"script:|romanisation:unattributed", t)), None)
         category = category or (tags[0] if tags else o.get("category") or ("positive" if label else "negative"))
-        out.append(LabelledPair(str(a), str(b), label, str(category), str(o.get("notes") or ""), o.get("id", i),
-                                o.get("entity_type") or "person"))
+        out.append(LabelledPair(str(a), str(b), label, str(category), str(o.get("notes") or ""), o.get("id", i)))
     return out
-
-
-def read_table(text):
-    """(header or None, rows) of CSV or TSV text."""
-    text = text.lstrip("\ufeff")
-    delimiter = "\t" if "\t" in text.split("\n", 1)[0] else ","
-    rows = [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter) if any(c.strip() for c in r)]
-    if not rows:
-        return None, []
-    head = [c.strip().lower() for c in rows[0]]
-    if any(re.fullmatch(r"name_?a|a|name_?b|b|label", h) for h in head):
-        return head, rows[1:]
-    return None, rows
 
 
 def _column(head, pattern, default):
@@ -402,8 +386,9 @@ def _column(head, pattern, default):
 
 
 def parse_csv(text, need_label=True):
-    """Columns name_a, name_b, label, category, note (header optional; comma or tab separated)."""
-    head, rows = read_table(text)
+    """Columns name_a, name_b, label, category, note (header optional; comma, semicolon or tab separated)."""
+    table = files.read_table(text, lambda row: any(re.fullmatch(r"name_?a|a|name_?b|b|label", c.strip().lower()) for c in row))
+    head, rows = table.header and [h.lower() for h in table.header], table.rows
     ia, ib = _column(head, r"name_?a|a", 0), _column(head, r"name_?b|b", 1)
     il, ic = _column(head, r"label|same_entity|match", 2), _column(head, r"category", 3)
     note = _column(head, r"notes?", 4)
@@ -412,20 +397,22 @@ def parse_csv(text, need_label=True):
 
     def cell(row, i):
         return row[i].strip() if i is not None and i < len(row) else ""
+    files.check_names(table, ia, ib)
     out = []
     for i, row in enumerate(rows):
         a, b, label = cell(row, ia), cell(row, ib), _label(cell(row, il))
         if label is None and need_label:
-            raise ValueError(f"row {i + 1}: label must be 1 or 0, got {cell(row, il)!r}")
+            if not a and not b:
+                continue
+            raise ValueError(f"line {table.lines[i]}: label must be 1 or 0, got {cell(row, il)!r}")
         if a and b:
             out.append(LabelledPair(a, b, label or 0, cell(row, ic) or "imported", cell(row, note), i))
     return out
 
 
-def load_pairs(path, need_label=True):
+def load_pairs(path, need_label=True, encoding=None):
     """Read labelled pairs from a .csv, .tsv, .txt, .json or .jsonl file."""
-    with open(path, encoding="utf-8-sig", newline="") as fh:
-        text = fh.read()
+    text = files.read_file(path, encoding)
     if str(path).lower().endswith((".jsonl", ".json")):
         return parse_jsonl(text)
     return parse_csv(text, need_label)

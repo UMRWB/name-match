@@ -1,4 +1,4 @@
-"""Cross-script matching of personal and organisation names, using only the Python standard library.
+"""Cross-script matching of people's names, using only the Python standard library.
 
 >>> import namematch
 >>> namematch.match("陈大文", "Chan Tai Man").decision

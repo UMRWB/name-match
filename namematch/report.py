@@ -112,17 +112,12 @@ def render_match(result, cosine=None, meta=None):
            f"  A = {b.role_a}: {b.why_a or '-'}", f"  B = {b.role_b}: {b.why_b or '-'}"]
     if b.variant_a:
         out.append(f"  compared readings: {b.variant_a.label} x {b.variant_b.label}")
-    if result.organisation:
-        out.append(_component("organisation words", b.given, c.missing_token_penalty))
-    else:
-        out += [_component("surname", b.family, c.missing_token_penalty), _component("given name", b.given, c.missing_token_penalty)]
+    out += [_component("surname", b.family, c.missing_token_penalty), _component("given name", b.given, c.missing_token_penalty)]
     out += ["", "Stage 4: aggregation"]
     f, g = result.surname_score, result.given_score
     if f is not None and g is not None:
         total = c.surname_weight * f + c.given_weight * g
         out.append(f"  {c.surname_weight:g} x {f:.3f} + {c.given_weight:g} x {g:.3f} = {total:.3f}")
-    elif result.organisation:
-        out.append(f"  harmonic mean of the weighted token recall A->B and B->A = {num(g)}")
     else:
         out.append(f"  only one component present: {num(f if f is not None else g)}")
     out += [f"  - {n}" for n in b.notes]

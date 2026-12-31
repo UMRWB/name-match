@@ -7,7 +7,6 @@ from dataclasses import dataclass, field, fields
 from types import MappingProxyType
 
 ORDERS = ("auto", "family-first", "given-first")
-ENTITY_TYPES = ("auto", "person", "organisation")
 
 #: Operating points that maximise F1 on a labelled development split, per script.
 DEFAULT_SCRIPT_THRESHOLDS = MappingProxyType({
@@ -52,12 +51,9 @@ class Config:
     initial_only_cap: float = _num(0.80, 0, 1, "Cap when only initials agree", _AGG)
     conflict_factor: float = _num(0.88, 0, 1, "Multiplier when each name (3+ words) has a word the other lacks", _AGG)
     filiation_cap: float = _num(0.70, 0, 1, "Cap for X bin Y against Y bin X", _AGG)
-    organisation_translated: float = _num(0.50, 0, 1, "Operating point of organisation names in two languages", _AGG)
-    organisation_concept: float = _num(0.92, 0, 1, "Organisation words with the same meaning (завод = plant)", _AGG)
-    organisation_acronym: float = _num(0.90, 0, 1, "Organisation acronym vs the words it stands for", _AGG)
-    organisation_form_penalty: float = _num(0.95, 0, 1, "Multiplier for different kinds of legal form (LLC / JSC)", _AGG)
-    organisation_generic_only: float = _num(0.80, 0, 1, "Multiplier when only general organisation words agree", _AGG)
     patronymic_cap: float = _num(0.78, 0, 1, "Cap when patronymics conflict", _AGG)
+    place_cap: float = _num(0.60, 0, 1, "Cap when two titles name different places (Duke of Austria / of Bavaria)", _AGG)
+    lone_title_cap: float = _num(0.75, 0, 1, "Cap for one name with a title against a longer one (Otto, Count of Lippe / Otto Schmidt)", _AGG)
     number_cap: float = _num(0.60, 0, 1, "Cap when regnal or generational numbers differ (Louis XV / XVI)", _AGG)
     other_surname_cap: float = _num(0.50, 0, 1, "Cap for names in characters whose surnames have nothing in common", _AGG)
     other_root_cap: float = _num(0.84, 0, 1, "Cap for Cyrillic names that agree in the ending only (Karasevich, Kutsevich)", _AGG)
@@ -100,7 +96,6 @@ class Config:
 
     # --- modes
     assignment: str = _choice("one-to-one", ("one-to-one", "classic"), "Monge-Elkan assignment: one-to-one, or classic many-to-one")
-    entity_type: str = _choice("auto", ENTITY_TYPES, "What is being matched; auto detects legal forms and organisation words")
 
     # --- switches
     use_cantonese: bool = _flag(True, "Jyutping / Hong Kong candidate for Han names")

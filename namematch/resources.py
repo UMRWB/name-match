@@ -96,14 +96,8 @@ def sections(data):
 
 @lru_cache(maxsize=None)
 def core():
-    """Pinyin / Jyutping tables, surnames, nicknames, lexicon, legal forms ..."""
+    """Pinyin / Jyutping tables, surnames, nicknames, lexicon ..."""
     return json.loads(read_data("core.json"))
-
-
-@lru_cache(maxsize=None)
-def organisation_data():
-    """Legal forms with their class, and organisation words with their meaning (rigour, MIT)."""
-    return json.loads(read_data("organisations.json"))
 
 
 @lru_cache(maxsize=None)
@@ -257,6 +251,4 @@ def info():
         "name_pack_classes": 1 + max(int(i) for v in pack._ids.values() for i in v.split(" ")),
         "japanese_surnames": len(cjk.surnames), "japanese_given_names": len(cjk.given), "cjk_characters": len(cjk._chars),
         **{kind.replace(" ", "_"): len(entries) for kind, entries in sorted(foreign._sections.items()) if kind != "letters"},
-        "organisation_legal_forms": len(organisation_data()["forms"]),
-        "organisation_words": len(organisation_data()["concepts"]),
     }

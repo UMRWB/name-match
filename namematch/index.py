@@ -89,23 +89,16 @@ def likeness(a, b):
 
 
 def blocking_keys(parsed):
-    """Double Metaphone, dialect-fold, prefix, skeleton, consonant-class and letter keys of every reading of a name.
-
-    Organisations also have one key per word meaning (завод = plant).
-    """
+    """Double Metaphone, dialect-fold, prefix, skeleton, consonant-class and letter keys of every reading of a name."""
     keys, words = {}, {}
     tokens = [t for v in parsed.variants for t in v.tokens]
-    if parsed.is_organisation:
-        organisation = parsed.as_organisation()
-        tokens += organisation.tokens
-        keys.update(dict.fromkeys("c:" + c for c in organisation.concepts if c and c != "#"))
     if parsed.config.use_chinese_model and is_chinese(parsed.norm):
         for s in likely_starts(parsed.norm.tokens):
             keys["p:" + s[:3]] = None
             code = double_metaphone(s)[0]
             if code:
                 keys["d:" + code] = None
-    elif parsed.config.use_evidence_model and not parsed.is_organisation:
+    elif parsed.config.use_evidence_model:
         for w in pieces(parsed.norm):
             for s, less in likely(w.kind, w.native, 5) if w.kind != "latn" else ((w.plain, 0.0),):
                 if less > -4 and len(s) > 1:
@@ -137,7 +130,7 @@ def blocking_keys(parsed):
 
 def variant_keys(parsed):
     """Keys of the known variants of each word, for the query only: a search for Snyder also looks under Schneider."""
-    if parsed.is_organisation or not parsed.config.use_variant_model:
+    if not parsed.config.use_variant_model:
         return []
     known = variants.pack().variants_of
     words = {v for p in pieces(parsed.norm) if p.kind == "latn" for v in known.get(p.plain, ())}

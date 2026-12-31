@@ -264,8 +264,6 @@ def _evidence(pa, pb):
 
 def hopeless(pa, pb):
     """Whether the words of two names fit so badly that a full comparison is not worth its time (for searches only)."""
-    if pa.is_organisation or pb.is_organisation:
-        return False
     e = evidence(pa, pb)
     if e is None or min(len(e.a), len(e.b)) < 2:
         return False

@@ -32,6 +32,14 @@ _LEADING = re.compile(
     r"князь|княгиня|княжна|граф|графиня|барон|баронесса|принц|принцесса|король|королева|император|императрица|святой|святая)\s+",
     re.I)
 _LATIN_EPITHET = re.compile(r"(?<=[^\W\d_])\s+(?:of|the)\s+\S.*$", re.I)
+_PLACES = re.compile(r"(?<=[^\W\d_,.] )of\s+((?:the\s+)?[^\W\d_][\w'’-]*(?:(?:\s+and\s+|\s+)(?!of\b)[^\W\d_a-z][\w'’-]*){0,3})")
+_PLACE_WORD = re.compile(r"[^\W\d_][\w'’]*")
+_NOT_PLACES = frozenset("""the and of great saint st new old lower upper north south east west northern southern eastern western county house holy
+cross two kingdom isle lord king queen""".split())
+#: words that link a name with a place in other languages, and Roman numbers
+_LINKS = re.compile(r"(?:de|di|da|do|del|della|of|von|van|zu|zur|zum|af|av|al|d|dari|ii|iii|iv|v|vi|vii|viii|ix|x|i)\b", re.I)
+_BEFORE_TITLE = re.compile(r",|\bof\b")
+_ROMAN_WORD = re.compile(r"[IVX]+\.?|\d+(?:st|nd|rd|th)?")
 _KOREAN_POSSESSIVE = re.compile("^[가-힣]{2,}의\\s+(?=[가-힣])")
 _JAPANESE_POSSESSIVE = re.compile("^[ァ-ヺー・]{2,}の(?=[ァ-ヺ])")
 
@@ -103,6 +111,22 @@ def take_noble_tail(text):
     if not m or (len(text[:m.start()].split()) < 2 and " of " not in m.group().lower()):     # "Hooker, Earl"
         return text, ""
     return text[:m.start()], text[m.start():].strip(" ,")
+
+
+def places(text):
+    """(words of the name before its title, places in it) of "Otto, Count of Lippe": (1, ("lippe",), True).
+
+    The last value tells whether a comma stands before the title; without a place the result is (0, (), False)."""
+    found = [w.lower() for part in _PLACES.findall(text) for w in _PLACE_WORD.findall(part) if w.lower() not in _NOT_PLACES]
+    if not found:
+        return 0, (), False
+    core = _LEADING.sub("", _BEFORE_TITLE.split(text, maxsplit=1)[0].strip())
+    return sum(not _ROMAN_WORD.fullmatch(w) for w in core.split()), tuple(found), bool(_NOBLE_TAIL.search(text))
+
+
+def plain_name(tokens):
+    """Whether words are first names and surnames only: Otto Schmidt, but not Otto von Lippe or Otto IV."""
+    return len(tokens) > 1 and not any(_LINKS.fullmatch(t) or t.isdigit() for t in tokens)
 
 
 def without_epithets(text):

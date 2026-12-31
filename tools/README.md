@@ -13,7 +13,6 @@ These scripts are not needed to use namematch. They need only the standard libra
     python tools/fit_arabic.py labelled_pairs.json namematch/data/arabic_trees.json.gz
     python tools/train_variants.py words pairs.tsv surnames.txt given_names.txt namematch/data/variants.json.gz
     python tools/train_variants.py names labelled_pairs.json namematch/data/variants.json.gz
-    python tools/build_organisation_data.py /path/to/rigour/resources/names
     python tools/compact_data.py full_data_directory namematch/data              # last: leaves out what the models know anyway
 
 `train_transliteration.py` learns a letter model and a word dictionary from lines of `Latin name <TAB> native name`. The bundled

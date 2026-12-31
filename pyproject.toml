@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "namematch"
-description = "Cross-script matching of personal and organisation names, standard library only"
+description = "Cross-script matching of people's names, standard library only"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []

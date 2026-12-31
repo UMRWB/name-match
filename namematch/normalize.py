@@ -5,7 +5,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import epithets, tables
+from . import cleanup, epithets, tables
 from .scripts import MAJOR, SCRIPT, primary_script, script_counts, strip_marks
 
 #: No real name is longer; the limit keeps the cost of garbage input bounded.
@@ -73,6 +73,7 @@ class Normalized:
     filiation: tuple = ()           # ("ahmad", "hasan") for Ahmad bin Hasan
     number: int = 0                 # regnal or generational number: Henry IV, 4세, Junior
     number_certain: bool = False    # False: "I" or "V" that may be an initial
+    places: tuple = (0, (), False)  # words before "Duke of ...", the places in it, after a comma
     reduced: str = ""               # the name without titles and epithets, when it has any
 
     @property
@@ -140,8 +141,17 @@ def _drop_genitive_no(s):
 
 def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, use_epithets=True):
     """Clean a raw name and split it into lower-case tokens."""
-    raw = "" if raw is None else str(raw)
-    notes, aliases, titles = [], [], []
+    raw, notes, aliases, titles = "" if raw is None else str(raw), [], [], []
+    raw, cut = cleanup.shorten(raw)
+    if cut:
+        notes.append(f"too long for a name: only the first {cleanup.MAX_LETTERS} characters, and {cleanup.MAX_WORD} of each word, are used")
+    if cleanup.is_placeholder(raw):
+        notes.append("stands for a missing name")
+        raw = ""
+    joined = cleanup.join_apart(raw)
+    if joined != raw:
+        notes.append(f"letters written apart: read as {joined}")
+        raw = joined
     nfkc = unicodedata.normalize("NFKC", raw).translate(_COMMAS)
     quoted = _CSV_QUOTES.match(nfkc)
     if quoted:                                  # a field of a CSV file: "Eddie ""Piolín"" Sotelo"
@@ -163,6 +173,7 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
     if repair_homoglyphs:
         s = mend_homoglyphs(s, notes)
 
+    places = epithets.places(s) if use_epithets else (0, (), False)
     if use_epithets:                            # Αλέξανδρος Β΄ = Alexander II
         s = _GREEK_NUMBER.sub(lambda m: " " + _GREEK_NUMERALS[m.group(1)] + " ", s)
     number, certain, reduced, thai_name, thai_number = None, False, "", "", 0
@@ -232,5 +243,5 @@ def normalize(raw, order="auto", drop_particles=True, repair_homoglyphs=True, us
     if order not in ("family-first", "given-first"):
         order = "comma" if family_size else "auto"
     return Normalized(raw, nfkc, " ".join(tokens), tokens, counts, primary, order, family_size, titles, aliases, notes,
-                      number=number or 0, number_certain=certain, reduced=reduced,
+                      number=number or 0, number_certain=certain, reduced=reduced, places=places,
                       filiation=tuple(fold_text(w.lower()) for w in filiation.groups()) if filiation else ())
