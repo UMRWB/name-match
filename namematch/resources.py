@@ -8,6 +8,7 @@ from __future__ import annotations
 import gzip
 import json
 import math
+from bisect import bisect_right
 from functools import lru_cache
 from importlib import resources as _res
 
@@ -22,8 +23,75 @@ def run_trees(model, values):
     return total
 
 
+def read_bytes(name):
+    return gzip.decompress((_res.files("namematch") / "data" / (name + ".gz")).read_bytes())
+
+
 def read_data(name):
-    return gzip.decompress((_res.files("namematch") / "data" / (name + ".gz")).read_bytes()).decode("utf-8")
+    return read_bytes(name).decode("utf-8")
+
+
+class Table:
+    """Read-only text table of sorted ``key value`` lines that is searched in place.
+
+    A dictionary with the same entries takes several times the memory and has to be built first.  The first key of every
+    block of about 4 KB is known; a look-up finds the block by bisection and the line by a search for bytes.
+    """
+
+    BLOCK = 4096
+
+    def __init__(self, data):
+        self._data = data = b"\n" + data.strip(b"\n") + b"\n"
+        self._starts, self._keys, at = [], [], 0 if len(data) > 2 else -1
+        while 0 <= at < len(data) - 1:
+            self._starts.append(at)
+            self._keys.append(data[at + 1:data.index(b" ", at)])
+            at = data.find(b"\n", at + self.BLOCK)
+        self._starts.append(len(data))
+
+    def get(self, key, default=None):
+        key = key.encode("utf-8")
+        block = bisect_right(self._keys, key) - 1
+        if block < 0:
+            return default
+        at = self._data.find(b"\n" + key + b" ", self._starts[block], self._starts[block + 1] + len(key) + 2)
+        if at < 0:
+            return default
+        at += len(key) + 2
+        return self._data[at:self._data.index(b"\n", at)].decode("utf-8")
+
+    def __getitem__(self, key):
+        value = self.get(key)
+        if value is None:
+            raise KeyError(key)
+        return value
+
+    def __contains__(self, key):
+        return self.get(key) is not None
+
+    def __len__(self):
+        return self._data.count(b"\n") - 1
+
+    def items(self):
+        for line in self._data.decode("utf-8").split("\n"):
+            if line:
+                key, _, value = line.partition(" ")
+                yield key, value
+
+    def __iter__(self):
+        return (key for key, _ in self.items())
+
+    def values(self):
+        return (value for _, value in self.items())
+
+
+def sections(data):
+    """{name: bytes} of a file whose parts begin with a line ``@name``."""
+    out = {}
+    for part in (b"\n" + data).split(b"\n@")[1:]:
+        name, _, lines = part.partition(b"\n")
+        out[name.decode("utf-8")] = lines
+    return out
 
 
 @lru_cache(maxsize=None)
@@ -45,11 +113,10 @@ def samples():
 
 
 class NamePack:
-    """157k name classes (560k spellings): two spellings are equivalent when they share a class."""
+    """Classes of spellings that no model explains: two spellings are equivalent when they share a class."""
 
     def __init__(self):
-        keys, _, ids = read_data("names.txt").partition("\n\n")
-        self._ids = dict(zip(keys.split("\n"), ids.split("\n")))
+        self._ids = Table(read_bytes("names.txt"))
         self.spellings = len(self._ids)
 
     def lookup(self, key):
@@ -67,15 +134,9 @@ class CjkPack:
     """Japanese surname / given-name dictionary, per-kanji name readings, and Unihan readings."""
 
     def __init__(self):
-        self.surnames, self.given, self._chars, self._nanori = {}, {}, {}, {"S": {}, "G": {}}
-        target = None
-        for line in read_data("cjk.txt").split("\n"):
-            if len(line) == 2 and line[0] == "@":
-                target = {"S": self.surnames, "G": self.given, "C": self._chars,
-                          "N": self._nanori["G"], "R": self._nanori["S"]}.get(line[1])
-            elif line and target is not None:
-                key, _, value = line.partition(" ")
-                target[key] = value
+        parts = {name: Table(lines) for name, lines in sections(read_bytes("cjk.txt")).items()}
+        self.surnames, self.given, self._chars = parts["S"], parts["G"], parts["C"]
+        self._nanori = {"S": parts["R"], "G": parts["N"]}
 
     def surname_readings(self, kanji):
         value = self.surnames.get(kanji)
@@ -111,7 +172,7 @@ class CjkPack:
 
     @property
     def has_nanori(self):
-        return bool(self._nanori["G"])
+        return len(self._nanori["G"]) > 0
 
     @property
     def all_surname_readings(self):
@@ -141,13 +202,7 @@ class ForeignPack:
     _UNSEEN = (0.004, 4e-4, 8e-6, 1.6e-7, 3.2e-9)
 
     def __init__(self):
-        self._sections, current = {}, None
-        for line in read_data("foreign.txt").split("\n"):
-            if line[:1] == "@":
-                current = self._sections[line[1:]] = {}
-            else:
-                key, _, value = line.partition(" ")
-                current[key] = value
+        self._sections = {name: Table(lines) for name, lines in sections(read_bytes("foreign.txt")).items()}
         self._letters = {c: int(v) / 1000 for c, v in self._sections["letters"].items()}
         self.max_han = max(map(len, self._sections["han words"]))
 
@@ -168,6 +223,12 @@ class ForeignPack:
     def unseen(self, letters):
         """Log-likelihood ratio of a chunk that was never seen for a unit."""
         return math.log(self._UNSEEN[len(letters)]) + self.surprise(letters)
+
+    @lru_cache(maxsize=None)
+    def usual(self, kind, unit):
+        """The four most probable spellings of a unit: ((log-probability, letters), ...)."""
+        model = self.unit_model(kind, unit) or {}
+        return tuple(sorted(((gain - self.surprise(t), t) for t, gain in model.items()), reverse=True)[:4])
 
     @lru_cache(maxsize=None)
     def unit_model(self, kind, unit):

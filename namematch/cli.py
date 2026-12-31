@@ -437,7 +437,7 @@ def build_parser():
     g.add_argument("--column", help="name column of a CSV / TSV list")
     g.add_argument("--generate", type=_positive, metavar="N", help="use N synthetic names")
     g.add_argument("--seed", type=int, default=99, help="seed for --generate")
-    g.add_argument("--max-candidates", type=_positive, default=1500, help="names scored per query")
+    g.add_argument("--max-candidates", type=_positive, default=60, help="names scored per query")
 
     parser = argparse.ArgumentParser(prog="namematch", description="Match personal and organisation names across scripts.")
     parser.add_argument("--version", action="version", version=f"namematch {__version__}")

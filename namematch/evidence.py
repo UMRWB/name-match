@@ -262,6 +262,17 @@ def _evidence(pa, pb):
     return best
 
 
+def hopeless(pa, pb):
+    """Whether the words of two names fit so badly that a full comparison is not worth its time (for searches only)."""
+    if pa.is_organisation or pb.is_organisation:
+        return False
+    e = evidence(pa, pb)
+    if e is None or min(len(e.a), len(e.b)) < 2:
+        return False
+    left = len(e.a) + len(e.b) - sum(len(p.a) + len(p.b) for p in e.pairs)
+    return sum(p.value for p in e.pairs if p.letters > 1) < 2.0 * left
+
+
 # ------------------------------------------------------------------ Han characters against any other script
 
 def _latin_forms(words, count=5):
