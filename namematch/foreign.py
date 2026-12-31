@@ -12,6 +12,7 @@ import math
 import re
 from functools import lru_cache
 
+from . import spelling
 from .eastasian import kana_to_romaji, korean_fold
 from .resources import core, foreign_pack
 from .scripts import all_script
@@ -108,10 +109,7 @@ def likely_spellings(kind, native, count=4):
     for i, unit in enumerate(units):
         best = sorted(beams[i].items(), key=lambda x: -x[1])[:count * 2]
         for width, key in ((1, unit), (2, unit + "+" + units[i + 1] if i + 1 < len(units) else "")):
-            options = pack.unit_model(kind, key) if key else None
-            if not options:
-                continue
-            top = sorted(((gain - pack.surprise(t), t) for t, gain in options.items()), reverse=True)[:4]
+            top = pack.usual(kind, key) if key else ()
             for text, value in best:
                 for p, letters in top:
                     new = beams[i + width].get(text + letters)
@@ -147,7 +145,7 @@ def _one_way(native, other, cfg):
 
 def _word_token(kind, native, cfg):
     """Token for one native word: its dictionary spellings, or a romanisation marked for the learned model."""
-    hit = foreign_pack().word(kind, native)
+    hit = foreign_pack().word(kind, native) or [(s, 1) for s in (likely_spellings(kind, native, 1) if kind == "han" else spelling.guess(kind, native))]
     if hit:
         return Token(hit[0][0], [Alt("dict", s, cfg.dictionary_weight) for s, _ in hit[1:]], src="foreign", native=native,
                      fold="foreign", kind=kind)

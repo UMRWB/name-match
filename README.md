@@ -97,9 +97,9 @@ during development:
 
 | | Port of the original app | Now |
 |---|---|---|
-| Wrong decisions | 2,222 (10.9%) | 787 (3.9%) |
-| Precision | 97.7% | 98.1% |
-| Recall | 78.3% | 93.4% |
+| Wrong decisions | 2,222 (10.9%) | 790 (3.9%) |
+| Precision | 97.7% | 97.9% |
+| Recall | 78.3% | 93.6% |
 
 The largest gains are in Hebrew (F1 49% to 98%), Arabic (69% to 98%) and organisations (OFAC: 73% to 87%). The weakest cases are
 translated organisation names and Chinese names in dialect spelling (below). `namematch notes` has the full table and method.
@@ -109,12 +109,12 @@ Half of them are different people, most of those with the same surname, first na
 
 | Held-out names | Pairs | Wrong in 1.2 | Wrong now | F1 in 1.2 | F1 now |
 |---|---|---|---|---|---|
-| Other scripts against Latin (Greek, Thai, Hindi, Georgian, Arabic, Korean …) | 24,226 | 3,253 | 1,036 | 84.6% | 95.6% |
-| Foreign Latin alphabets against English (Latvian, Vietnamese, Turkish …) | 14,400 | 2,038 | 1,070 | 83.6% | 92.0% |
-| Two scripts that are not Latin (Russian and Arabic, Chinese and Thai …) | 29,182 | 4,088 | 1,299 | 83.8% | 95.4% |
-| **all** | 67,808 | 9,379 | 3,405 | 84.1% | 94.7% |
+| Other scripts against Latin (Greek, Thai, Hindi, Georgian, Arabic, Korean …) | 24,226 | 3,253 | 906 | 84.6% | 96.1% |
+| Foreign Latin alphabets against English (Latvian, Vietnamese, Turkish …) | 14,400 | 2,038 | 1,022 | 83.6% | 92.4% |
+| Two scripts that are not Latin (Russian and Arabic, Chinese and Thai …) | 29,182 | 4,088 | 1,167 | 83.8% | 95.9% |
+| **all** | 67,808 | 9,379 | 3,095 | 84.1% | 95.3% |
 
-Precision is 99.4%, recall 90.5%. The weakest languages are Burmese and Latin (84%), Vietnamese (86%), Esperanto (87%) and Welsh (88%).
+Precision is 99.2%, recall 91.6%. The weakest languages are Burmese, Latin and Vietnamese (86%), Esperanto (88%) and Welsh (89%).
 Many of the missed pairs share no word: stage names, married names, translated titles, wrong labels.
 
 English and other Western surnames were measured on 13,302 held-out pairs with one word exchanged. The first and third group are spellings that
@@ -129,7 +129,7 @@ users of Ancestry.com marked as the same name or as another one. The common name
 | Another surname or given name | 2,000 | 9 | 7 | 9 → 7 |
 | **all** | 13,302 | 2,656 | 1,513 | 1,846 → 934 |
 
-F1 rose from 77.1% to 86.2%. These figures are for a version trained without the test pairs; the file that ships was trained again on all pairs.
+F1 rose from 77.1% to 86.2%. "Now" is version 1.5; 1.6 has the same result but for four pairs (1,517). These figures are for a version trained without the test pairs; the file that ships was trained again on all pairs.
 Two spellings of a common surname that are not in the list now go to review more often: 65% match and 24% go to review, before 85% matched.
 
 Arabic names were also measured on a harder set of their own: 10,956 held-out pairs. In the last group every word of a name was replaced
@@ -143,7 +143,7 @@ by another spelling of it, and in half of the pairs one word was exchanged for a
 | Respelled word by word (Abdelrahman El-Sayed = Abd al-Rahman al-Sayyid) | 4,000 | 848 | 309 | 80.7% | 92.4% | 544 → 123 |
 | **all** | 10,956 | 1,298 | 665 | 88.2% | 93.8% | 592 → 136 |
 
-Spellings that stand for two names (Hamid is حميد or حامد) go to review. Many of the pairs that are still missed are other names of the
+"Now" is version 1.4; 1.6 has 656 wrong. Spellings that stand for two names (Hamid is حميد or حامد) go to review. Many of the pairs that are still missed are other names of the
 person: a title, a nickname, a father's name that only one side has.
 
 Chinese names were also measured on a harder set of their own: 10,000 held-out pairs, half of them different people, many of
@@ -163,13 +163,18 @@ The bundled samples are easier or known to the matcher, so expect lower figures 
 
 | Bundled set | Pairs | Precision | Recall | F1 |
 |---|---|---|---|---|
-| synthetic, seed 42 | 928 | 97.1% | 99.0% | 98.0% |
+| synthetic, seed 42 | 928 | 97.8% | 99.7% | 98.7% |
 | tamga sample (Cyrillic, Central Asia) | 600 | 97.5% | 98.3% | 97.9% |
-| Wikidata sample (15 language groups) | 1,969 | 96.7% | 96.7% | 96.7% |
+| Wikidata sample (15 language groups) | 1,969 | 96.3% | 97.0% | 96.6% |
 
-A comparison of two new names takes 6 to 7 ms, one name against many about 2 ms each, and the data files load in under a second on
-first use. `screen` scores only names that
-share a phonetic key with the query; `--brute-force` scores everything.
+A comparison of two new names takes about 6 ms and one name against many 1.5 ms each. The data files take 3.8 MB, load in a quarter of a second on
+first use and need about 85 MB of memory in all.
+
+`screen` and `NameIndex.search` find the 200 names that share most letters and sounds with the query, and score the 100 most similar of them;
+`--max-candidates` changes that number and `--brute-force` scores everything. A search among 15,000 names of all scripts takes 0.26 seconds
+(5.2 in 1.5), and building the index about 1 ms per name. In a list of 42,052 names the right one was among those 100 for 98.1% of 1,200 queries
+(98.8% in 1.5, which compared up to 1,500).
+What is not among them is not found, so use `--brute-force` when nothing may be missed.
 
 ## Tests
 

@@ -93,12 +93,21 @@ def changes(a, b, given):
 
 # ------------------------------------------------------------------ two words
 
+def _ranks(text):
+    """{name: logarithm of its rank}; names of about the same rank make one line, in alphabetical order."""
+    out, start = {}, 0
+    for line in text.split("\n"):
+        names = line.split()
+        out.update(dict.fromkeys(names, math.log(start + len(names) / 2 + 1.5)))
+        start += len(names)
+    return out
+
+
 class _Pack:
     def __init__(self):
         data = json.loads(read_data("variants.json"))
         self.weights, self.bias = data["weights"], data["bias"]
-        self.surnames = {w: math.log(i + 2) for i, w in enumerate(data["surnames"].split())}
-        self.given = {w: math.log(i + 2) for i, w in enumerate(data["given"].split())}
+        self.surnames, self.given = _ranks(data["surnames"]), _ranks(data["given"])
         self.known = {frozenset(p.split("=")) for p in data["known"].split()}
         self.word_trees, self.name_trees = data["words"], data.get("names")
         self.variants_of = {}

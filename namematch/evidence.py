@@ -262,6 +262,17 @@ def _evidence(pa, pb):
     return best
 
 
+def hopeless(pa, pb):
+    """Whether the words of two names fit so badly that a full comparison is not worth its time (for searches only)."""
+    if pa.is_organisation or pb.is_organisation:
+        return False
+    e = evidence(pa, pb)
+    if e is None or min(len(e.a), len(e.b)) < 2:
+        return False
+    left = len(e.a) + len(e.b) - sum(len(p.a) + len(p.b) for p in e.pairs)
+    return sum(p.value for p in e.pairs if p.letters > 1) < 2.0 * left
+
+
 # ------------------------------------------------------------------ Han characters against any other script
 
 def _latin_forms(words, count=5):
@@ -393,6 +404,19 @@ def _trees():
 def log_odds(values):
     """Log-odds that the pair is the same name (sum of small decision trees)."""
     return run_trees(_trees(), values)
+
+
+#: added to the log-odds of names in two scripts: chance makes them alike less often than two names in Latin letters
+TWO_SCRIPTS = 0.6
+
+
+def two_scripts(e):
+    """Whether the names are in two scripts, no initial takes the place of a word, and neither is a Korean name in Hangul.
+
+    Korean names have few syllables and are often alike.
+    """
+    korean = any(side[0].kind == "hang" and sum(len(p.native) for p in side) <= 4 for side in (e.a, e.b))
+    return e.a[0].kind != e.b[0].kind and not korean and all(p.letters > 1 for p in e.pairs)
 
 
 def describe(e, odds):

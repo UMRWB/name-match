@@ -5,6 +5,42 @@ port itself. The third part is the app's own build log: what each stage does, wh
 Figures in the build log on the full tamga-benchmark (4,404 pairs) and the full Wikidata halves come from the app and were
 not measured again. "This app", "the page" and "browser" there refer to the HTML app.
 
+## Smaller, faster, and names in two scripts (version 1.6)
+
+The data had grown to 7.75 MB and 258 MB of memory, and a search in a list compared the query with up to 1,500 names.
+
+- **Tables hold only what the models do not know** (`tools/compact_data.py`). Most entries of the name reference pack, of the Japanese name dictionary
+  and of the word lists for katakana, Hangul, Cyrillic, Arabic and Hebrew repeat what the learned spelling models say without them. An entry
+  stays if the letters alone would miss it. The list of Chinese transliterations and the dictionary of the spelling models are
+  complete: without them the models lose the evidence that a word is known to be *another* name (比兹利 is Beazley, so it is not Wilde).
+  Words that are in no list get the most probable spelling of the model.
+- **Tables are searched in place.** They stay one sorted block of bytes; a small index and a search for bytes find a line. No dictionaries are built.
+- **Search.** Names are ranked by the letter groups and sound classes that they share with the query, rare ones counting more. The best 200 are compared
+  roughly (Jaro-Winkler on the most probable Latin words), and the 100 most similar of them in full, except those whose words clearly do not fit.
+- **Names in two scripts** were judged too strictly: 22 missed matches for each false one. Their log-odds are raised by 0.6, but not when an initial stands
+  for a word, and not for Korean names in Hangul, where it found hardly more than it confused.
+
+| | 1.5 | 1.6 |
+|---|---|---|
+| Data files | 7.75 MB | 3.75 MB |
+| Memory after names in six scripts | 259 MB | 84 MB |
+| First comparison | 0.47 s | 0.26 s |
+| Comparison of two new names | 6.9 ms | 6.1 ms |
+| Search in 15,000 names of all scripts | 5.2 s | 0.26 s |
+| Right name among the names that a search compares (42,052 names, 1,200 queries) | 98.8% of up to 1,500 | 98.1% of 100 |
+
+| Held-out pairs, wrong decisions | Pairs | 1.5 | 1.6 | False matches | Missed |
+|---|---|---|---|---|---|
+| Names in 66 languages | 67,808 | 3,353 | 3,095 | 183 → 250 | 3,170 → 2,845 |
+| Older sets | 20,313 | 781 | 790 | | |
+| English, one word differs | 13,302 | 1,513 | 1,517 | 934 → 933 | 579 → 584 |
+| Arabic | 10,956 | 662 | 656 | | |
+
+The first set was measured twice, before and after the exception for Korean names (3,096 and 3,095). Of 19,560 pairs of strangers without a common word
+3 matched (1 in 1.5). Of the 116 language pairs 47 have a higher F1 and none lost more than a point.
+
+Tried and left out: fitting the decision trees again on the new inputs changed little, and trees of twice the size would remove about 3% of the errors.
+
 ## Spelling variants of Western names (version 1.5)
 
 Schneider and Snyder scored 0.55 and Koch and Cook 0.47, but Parker and Barker 0.96 and Hill and Hall 0.94. Of the surname pairs that people had

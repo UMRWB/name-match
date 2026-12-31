@@ -601,6 +601,8 @@ class NameMatcher:
                 arabic_score = self._weigh_arabic(pa, pb, best, score) if c.use_arabic_model else None
                 if arabic_score is not None:
                     score = arabic_score
+                elif evidence.two_scripts(best.evidence):
+                    score = self._evidence_score(pa, pb, best, best.odds + evidence.TWO_SCRIPTS)
                 elif c.use_variant_model:
                     score = self._weigh_variants(pa, pb, best, score)
         na, nb = pa.norm.number, pb.norm.number
@@ -641,6 +643,10 @@ class NameMatcher:
         odds = evidence.log_odds(evidence.features(e, best, pa, pb, calibrated))
         best.odds, best.evidence = odds, e
         best.notes += evidence.describe(e, odds)
+        return self._evidence_score(pa, pb, best, odds)
+
+    def _evidence_score(self, pa, pb, best, odds):
+        c, e = self._config, best.evidence
         score = chinese.to_score(odds, 0.5)
         if odds > 0:                                                    # an exact reading stays at 1
             score = max(score, best.score)

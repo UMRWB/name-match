@@ -11,7 +11,7 @@ import re
 import unicodedata
 from functools import lru_cache
 
-from .resources import read_data
+from .resources import Table, read_bytes, sections
 from .scripts import RAW_SCRIPT
 from .transliterate import NON_LATIN, translit_word
 
@@ -115,6 +115,7 @@ def kind_of(word):
 #: probability of a letter chunk that was never seen for a unit; longer chunks are less likely still
 _UNSEEN = (0.004, 4e-4, 8e-6, 1.6e-7, 3.2e-9)
 _DEAD = -99.0
+DIFFERENT = -12.0               # two words are not worth another look when their most probable spellings fit worse than this
 _HOPELESS = _DEAD, _DEAD, _DEAD
 _VOWELS = "aeiouy"
 _DOUBLED = re.compile(r"(.)\1")
@@ -122,19 +123,10 @@ _DOUBLED = re.compile(r"(.)\1")
 
 class _Pack:
     def __init__(self):
-        self.sections, current = {}, None
-        for line in read_data("spelling.txt").split("\n"):
-            if line[:1] == "@":
-                current = self.sections[line[1:]] = {}
-            elif line:
-                key, _, value = line.partition(" ")
-                current[key] = value
+        self.sections = {name: Table(lines) for name, lines in sections(read_bytes("spelling.txt")).items()}
         self.letters = {c: int(v) / 1000 for c, v in self.sections["letters"].items()}
         self.common = {w: int(n) / 1e6 for n, ws in self.sections["common"].items() for w in ws.split(",")}
         self._units, self._gains = {}, {}
-
-    def letter_cost(self, text):
-        return sum(self.letters.get(c, 7.0) for c in text)
 
     def near(self, kind, unit, chunk):
         """Gain of a chunk that was never seen for a unit: a related one was (goo for go, dd for d), or none at all."""
@@ -154,6 +146,15 @@ class _Pack:
         if out is None or len(out) > 20_000:                # not without limit
             out = self._gains[kind, unit] = dict(self.options(kind, unit))
         return out
+
+    @lru_cache(maxsize=None)
+    def usual(self, kind, unit):
+        """The four most probable spellings of a unit: ((log-probability, letters), ...)."""
+        return tuple(sorted(((gain - self.letter_cost(t), t) for t, gain in self.options(kind, unit).items()), key=lambda x: (-x[0], x[1]))[:4])
+
+    @lru_cache(maxsize=100_000)
+    def letter_cost(self, text):
+        return sum(self.letters.get(c, 7.0) for c in text)
 
     def options(self, kind, unit):
         """{letters: log-likelihood ratio} of a native unit (or two, joined by +)."""
@@ -261,13 +262,12 @@ def likely(kind, word, count=6):
     for i, unit in enumerate(us):
         best = sorted(beams[i].items(), key=lambda x: (-x[1], x[0]))[:12]
         for width, key in ((1, unit), (2, unit + "+" + us[i + 1] if i + 1 < len(us) else "")):
-            options = p.options(kind, key) if key else None
-            if not options:
+            top = p.usual(kind, key) if key else ()
+            if not top:
                 if width == 1:
-                    options = {"": -4.0}
+                    top = ((-4.0, ""),)
                 else:
                     continue
-            top = sorted(((gain - p.letter_cost(t), t) for t, gain in options.items()), key=lambda x: (-x[0], x[1]))[:4]
             for text, value in best:
                 for q, letters in top:
                     new = value + width * q
@@ -280,6 +280,12 @@ def likely(kind, word, count=6):
     for t, share in dictionary(kind, word).items():
         found[t] = max(found.get(t, -99.0), math.log(share))
     return tuple(sorted(found.items(), key=lambda x: (-x[1], x[0]))[:count])
+
+
+@lru_cache(maxsize=50_000)
+def guess(kind, native):
+    """The most probable Latin spelling, as a tuple, of a word that the dictionaries lack: often because its letters tell it."""
+    return tuple(s for s, _ in likely(kind, clean(kind, native), 1))
 
 
 # ------------------------------------------------------------------ words of two names
@@ -326,9 +332,14 @@ def _compare_same(kind_a, native_a, plain_a, kind_b, native_b, plain_b):
     if kind_a == kind_b and native_a == native_b:
         return min(surprise(s) for s, _ in a.spellings()[:1]) if a.spellings() else 5.0, 0.0, 1.0, 2.0
     best = _DEAD, _DEAD, 0.0, _DEAD
-    for x, y in ((a, b), (b, a)):
-        for text, less in x.spellings():
-            value, *rest = fit(y.kind, y.native, text)
-            if value + less > best[0]:
-                best = (value + less, *rest)
+    trials = [(y, x.spellings()) for x, y in ((a, b), (b, a))]
+    for k in range(max(len(s) for _, s in trials)):
+        for y, spelled in trials:
+            if k < len(spelled):
+                text, less = spelled[k]
+                value, *rest = fit(y.kind, y.native, text)
+                if value + less > best[0]:
+                    best = (value + less, *rest)
+        if best[0] < DIFFERENT:                 # the other spellings differ by a letter or two and change nothing
+            break
     return best

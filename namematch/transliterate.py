@@ -348,8 +348,9 @@ def _learned(token, script, cfg):
     kind = _LEARNED.get(script)
     if not kind or " " in token.native or not (cfg.use_letter_dictionary or cfg.use_letter_model):
         return token
+    from .spelling import guess             # that module needs this one
     known = {r.text for r in token.readings}
-    hit = foreign_pack().word(kind, token.native) if cfg.use_letter_dictionary else None
+    hit = (foreign_pack().word(kind, token.native) or [(s, 1) for s in guess(kind, token.native)]) if cfg.use_letter_dictionary else None
     extra = [Alt("dict", s, cfg.dictionary_weight) for s, _ in hit or () if s not in known]
     return Token(token.text, extra + list(token.alts), src=token.src, native=token.native, abjad=token.abjad, fold="foreign",
                  kind=kind)
